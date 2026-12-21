@@ -99,6 +99,10 @@ jobs:
           workspaces: src
           env-vars: CARGO CC CFLAGS CXX CMAKE RUST GGML ORT
 
+      - name: Hide Git's link.exe
+        shell: pwsh
+        run: Remove-Item "$env:ProgramFiles\Git\usr\bin\link.exe" -Force
+
       - name: Build
         shell: bash
         working-directory: src
