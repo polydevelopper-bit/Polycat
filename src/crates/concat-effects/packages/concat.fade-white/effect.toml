@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+format = 2
+
+[effect]
+id = "concat.fade-white"
+name = "Fade to White"
+kind = "transition"
+category = "Basic"
+order = 2
+aliases = ["fade-white"]
+description = "The last shot washes out to a clean white, and the next one settles back out of the glare."
+
+# No CPU shape is named: the CPU's white fade is a flash over a dissolve,
+# not a dip, so a machine without a GPU dissolves here instead.
+[transition]
+entry = "effect.wgsl"
+fallback = "cross-fade"

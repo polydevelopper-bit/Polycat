@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+format = 2
+
+[effect]
+id = "concat.corona"
+name = "Corona"
+kind = "effect"
+category = "Film"
+order = 151
+version = 2
+intensity = "amount"
+aliases = ["corona"]
+description = "The brightest parts of the picture breathe out a soft, cold blue-white haze that lights up everything around them."
+
+[[param]]
+key = "threshold"
+label = "Threshold"
+unit = "%"
+min = 20
+max = 95
+step = 1
+default = 60
+
+[[param]]
+key = "radius"
+label = "Radius"
+unit = "%"
+min = 4
+max = 60
+step = 1
+default = 18
+
+[[param]]
+key = "amount"
+label = "Amount"
+unit = "%"
+min = 0
+max = 100
+step = 1
+default = 55
+
+[[param]]
+key = "cool"
+label = "Coolness"
+unit = "%"
+min = 0
+max = 100
+step = 1
+default = 70
+
+[wgsl]
+entry = "effect.wgsl"
+
+# `glare2` weighs every layer pixel against the threshold and averages what
+# glows into pixels two wide; each `glare` after it is a tent average of the
+# one before, half its size again. The haze is a Gaussian laid across
+# (`haze_x`) and then down (`haze_y`) from whichever of those is the
+# coarsest still fine enough for it; the two haze pictures are drawn at a
+# power of two near the radius, which keeps the Gaussian at least about two
+# of their pixels wide on a card and cheap on a 4K or 8K layer.
+[[wgsl.pass]]
+target = "glare2"
+shrink = ["2", "2"]
+
+[[wgsl.pass]]
+target = "glare4"
+shrink = ["4", "4"]
+
+[[wgsl.pass]]
+target = "glare8"
+shrink = ["8", "8"]
+
+[[wgsl.pass]]
+target = "glare16"
+shrink = ["16", "16"]
+
+[[wgsl.pass]]
+target = "glare32"
+shrink = ["32", "32"]
+
+[[wgsl.pass]]
+target = "glare64"
+shrink = ["64", "64"]
+
+[[wgsl.pass]]
+target = "haze_x"
+shrink = ["clamp(radius, 4, 60)", "clamp(radius, 4, 60)"]
+
+[[wgsl.pass]]
+target = "haze_y"
+shrink = ["clamp(radius, 4, 60)", "clamp(radius, 4, 60)"]
+
+[card]
+params = { amount = 80, threshold = 45 }

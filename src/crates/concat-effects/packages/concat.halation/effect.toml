@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+format = 2
+
+[effect]
+id = "concat.halation"
+name = "Halation"
+kind = "effect"
+category = "Film"
+order = 150
+version = 3
+intensity = "amount"
+aliases = ["halation"]
+description = "Bright lights bleed a warm red-orange rim into the picture around them, as they do on film stock."
+
+[[param]]
+key = "threshold"
+label = "Threshold"
+unit = "%"
+min = 20
+max = 95
+step = 1
+default = 55
+
+[[param]]
+key = "radius"
+label = "Radius"
+unit = "%"
+min = 4
+max = 60
+step = 1
+default = 22
+
+[[param]]
+key = "amount"
+label = "Amount"
+unit = "%"
+min = 0
+max = 100
+step = 1
+default = 45
+
+# The rim's colour: at -100 almost pure red, at 0 red-orange, at 100 a warm
+# orange.
+[[param]]
+key = "tint"
+label = "Tint"
+unit = "%"
+min = -100
+max = 100
+step = 1
+default = 0
+
+[wgsl]
+entry = "effect.wgsl"
+
+# The halo is the bright light, taken at a quarter of the layer's pixels,
+# blurred across and then down by one Gaussian. Every pass is a quarter
+# both ways, so the blur is round and its cost held (see effect.wgsl).
+[[wgsl.pass]]
+target = "light"
+shrink = ["4", "4"]
+
+[[wgsl.pass]]
+target = "blur_h"
+shrink = ["4", "4"]
+
+[[wgsl.pass]]
+target = "blur_v"
+shrink = ["4", "4"]
+
+[card]
+params = { amount = 75, threshold = 38 }

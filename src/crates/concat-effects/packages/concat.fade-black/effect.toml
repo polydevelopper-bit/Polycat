@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah
+
+format = 2
+
+[effect]
+id = "concat.fade-black"
+name = "Fade to Black"
+kind = "transition"
+category = "Basic"
+order = 1
+aliases = ["fade-black"]
+description = "The last shot sinks evenly into darkness, and the next one rises out of it."
+
+# Without a GPU the same even dip through black is drawn on the CPU.
+[transition]
+entry = "effect.wgsl"
+xfade = "fadeblack"
+fallback = "cross-fade"

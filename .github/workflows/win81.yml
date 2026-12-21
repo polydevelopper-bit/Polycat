@@ -1,0 +1,163 @@
+# Concat for Windows 8.1 x86_64 on CPUs with SSE4.2 and no AVX.
+# Run it from the Actions tab, or push a tag named win81-<something>
+# to publish a release as well.
+name: Windows 8.1 build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["win81-*"]
+
+permissions:
+  contents: write
+
+env:
+  TARGET: x86_64-win7-windows-msvc
+  FFMPEG_TAG: n8.1.3
+  ORT_VERSION: 1.28.0
+  # Stable Rust with the standard library rebuilt for the Windows 7/8 target.
+  RUSTC_BOOTSTRAP: "1"
+  # SSE4.2 and POPCNT; no AVX and no AES, which a Pentium G860 lacks.
+  CARGO_TARGET_X86_64_WIN7_WINDOWS_MSVC_RUSTFLAGS: "-C target-cpu=x86-64-v2"
+  CARGO_TARGET_DIR: C:\t
+  GGML_NATIVE: "OFF"
+  GGML_BACKEND_DL: "ON"
+  GGML_CPU_ALL_VARIANTS: "ON"
+  GGML_VULKAN: "OFF"
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ilammy/msvc-dev-cmd@v1
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          path-type: inherit
+          install: make diffutils nasm pkgconf git
+
+      - name: Cache FFmpeg
+        id: ff
+        uses: actions/cache@v4
+        with:
+          path: C:\ff
+          key: ff-win81-${{ env.FFMPEG_TAG }}-${{ hashFiles('.github/workflows/win81.yml') }}
+
+      # BtbN's FFmpeg needs Windows 10, so it is compiled here for 8.1.
+      - name: Build x264 and FFmpeg
+        if: steps.ff.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          rm -f /usr/bin/link.exe   # it hides MSVC's linker
+          git clone --depth 1 --branch stable https://code.videolan.org/videolan/x264.git
+          cd x264
+          CC=cl ./configure --prefix=/c/ff --enable-static --disable-cli \
+            --extra-cflags="-MD -D_WIN32_WINNT=0x0602"
+          make -j"$(nproc)"
+          make install
+          cp /c/ff/lib/libx264.lib /c/ff/lib/x264.lib
+          cd ..
+          git clone --depth 1 --branch "$FFMPEG_TAG" https://github.com/FFmpeg/FFmpeg.git
+          cd FFmpeg
+          export INCLUDE="C:\\ff\\include;$INCLUDE" LIB="C:\\ff\\lib;$LIB"
+          PKG_CONFIG_PATH=/c/ff/lib/pkgconfig ./configure --prefix=/c/ff \
+            --toolchain=msvc --arch=x86_64 --target-os=win64 \
+            --enable-shared --disable-static --disable-programs --disable-doc \
+            --enable-gpl --enable-libx264 \
+            --extra-cflags="-MD -D_WIN32_WINNT=0x0602" \
+            || { tail -n 60 ffbuild/config.log; exit 1; }
+          make -j"$(nproc)"
+          make install
+          cp /c/ff/bin/*.lib /c/ff/lib/
+
+      - name: ONNX Runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          & "$env:ProgramFiles\Git\bin\bash.exe" scripts/ci/onnxruntime.sh win-x64
+          if ($LASTEXITCODE -ne 0) { throw "the ONNX Runtime download failed" }
+          $dir = "$PWD\onnxruntime-win-x64-$env:ORT_VERSION"
+          "ORT_DIR=$dir" >> $env:GITHUB_ENV
+          "ORT_LIB_LOCATION=$dir\lib" >> $env:GITHUB_ENV
+          "ORT_PREFER_DYNAMIC_LINK=1" >> $env:GITHUB_ENV
+          "FFMPEG_DIR=C:\ff" >> $env:GITHUB_ENV
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+          "C:\ff\bin" >> $env:GITHUB_PATH
+          "$dir\lib" >> $env:GITHUB_PATH
+
+      - name: Rust source
+        shell: pwsh
+        working-directory: src
+        run: rustup component add rust-src
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src
+          env-vars: CARGO CC CFLAGS CXX CMAKE RUST GGML ORT
+
+      - name: Build
+        shell: bash
+        working-directory: src
+        run: >
+          cargo build --profile app -p concat
+          --no-default-features --features legacy
+          --target "$TARGET" -Z build-std=std,panic_abort
+
+      - name: Stage
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $out = "C:\t\$env:TARGET\app"
+          $dir = "stage\Concat-win81"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item "$out\concat.exe", "C:\ff\bin\*.dll", "$env:ORT_DIR\lib\*.dll" $dir
+          $built = Get-ChildItem "$out\build\whisper-rs-sys-*\out\bin\ggml-cpu-x64.dll" |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $built) { throw "whisper's CPU modules were not built" }
+          Copy-Item "$($built.DirectoryName)\whisper.dll", "$($built.DirectoryName)\ggml*.dll" $dir
+          if (-not (Test-Path "$dir\ggml-cpu-sse42.dll")) { throw "ggml-cpu-sse42.dll is missing" }
+          Copy-Item "$env:VCToolsRedistDir\x64\Microsoft.VC143.CRT\*.dll" $dir
+          Copy-Item LICENSE, THIRD_PARTY_NOTICES.md $dir
+
+      - name: Check that nothing needs Windows 10
+        shell: pwsh
+        run: |
+          pip install pefile
+          python scripts/ci/check-win81.py stage\Concat-win81
+
+      # Intel's emulator posing as a Nehalem: SSE4.2, no AVX, no AES.
+      - name: Start it on a CPU with no AVX
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          & "$env:ProgramFiles\Git\bin\bash.exe" scripts/ci/fetch.sh sde-win sde.tar.xz
+          if ($LASTEXITCODE -ne 0) { throw "the SDE download failed" }
+          $7z = "$env:ProgramFiles\7-Zip\7z.exe"
+          & $7z x -y sde.tar.xz | Out-Null
+          & $7z x -y -osde sde.tar | Out-Null
+          $sde = (Get-ChildItem sde -Recurse -Filter sde.exe | Select-Object -First 1).FullName
+          $exe = (Resolve-Path stage\Concat-win81\concat.exe).Path
+          foreach ($flag in "--version", "--whisper-cpu") {
+            $p = Start-Process -FilePath $sde -ArgumentList "-nhm", "--", "`"$exe`"", $flag -Wait -PassThru -NoNewWindow
+            if ($p.ExitCode -ne 0) { throw "concat $flag exited with $($p.ExitCode)" }
+          }
+
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive stage\Concat-win81 Concat-win81-x64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Concat-win81-x64
+          path: Concat-win81-x64.zip
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" Concat-win81-x64.zip --title "Concat for Windows 8.1 ($GITHUB_REF_NAME)" --generate-notes
