@@ -1220,20 +1220,20 @@ fn open_video(
         // x264 at "veryfast" whatever the export's preset says: this build
         // is for two-core machines, where "medium" takes over twice as long.
         "libx264" if cbr => ffmpeg::dict! {
-            "preset" => "veryfast",
+            "preset" => "ultrafast",
             "b" => bitrate.as_str(),
             "minrate" => bitrate.as_str(),
             "maxrate" => bitrate.as_str(),
             "bufsize" => bufsize.as_str(),
         },
         "libx264" if average => ffmpeg::dict! {
-            "preset" => "veryfast",
+            "preset" => "ultrafast",
             "b" => bitrate.as_str(),
             "maxrate" => peak.as_str(),
             "bufsize" => window.as_str(),
         },
         "libx264" => ffmpeg::dict! {
-            "preset" => "veryfast",
+            "preset" => "ultrafast",
             "crf" => &options.crf.min(51).to_string(),
         },
         // Kvazaar, steered by the bitrate on the context (above). Its own

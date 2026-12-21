@@ -237,7 +237,7 @@ impl Studio {
         self.host.playback.play(source.time);
         source.timer.start(
             slint::TimerMode::Repeated,
-            std::time::Duration::from_millis(16),
+            std::time::Duration::from_millis(33),
             || {
                 crate::host::Shell::with(|shell, app| {
                     let mut studio = shell.studio.borrow_mut();

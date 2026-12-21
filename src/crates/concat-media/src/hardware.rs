@@ -221,6 +221,10 @@ pub fn hardware_wins(device: HwDevice, codec: ffmpeg::codec::Id, format: Pixel) 
     if device == HwDevice::MediaCodec {
         return mediacodec_decoder(codec, format).is_some();
     }
+    // CONCAT_HW_H264=1: try the chip for 8-bit H.264 too, to compare on this machine.
+    if std::env::var_os("CONCAT_HW_H264").is_some() {
+        return true;
+    }
     codec != ffmpeg::codec::Id::H264 || deep(format)
 }
 
