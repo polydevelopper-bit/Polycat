@@ -601,6 +601,12 @@ pub fn select_backend(
     {
         let renderer = if chosen { "software" } else { "femtovg" };
         selector = selector.renderer_name(renderer.into());
+        // Desktop OpenGL 2.1, which the G860's HD Graphics (OpenGL 3.1)
+        // answers. Left unsaid, Slint asks for OpenGL ES 2.0 and then for
+        // 3.3 core, and that driver refuses both (ERROR_INVALID_VERSION_ARB).
+        if !chosen {
+            selector = selector.require_opengl_with_version(2, 1);
+        }
     }
 
     // The custom title bar. The window draws its own strip, so the

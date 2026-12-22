@@ -3333,6 +3333,24 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         if let Some(watch) = &startup_mark {
             watch.keep();
         }
+        // The Windows 8.1 build never turns the GPU off for good, so a
+        // window OpenGL cannot draw opens again, this once, in software.
+        // The child has the variable set, so it cannot loop.
+        #[cfg(all(windows, feature = "legacy"))]
+        if !std::env::var("CONCAT_GPU")
+            .is_ok_and(|value| value.trim().eq_ignore_ascii_case("software"))
+        {
+            log::warn!("close: OpenGL failed; starting again in software");
+            let again = std::env::current_exe().and_then(|program| {
+                std::process::Command::new(program)
+                    .args(std::env::args_os().skip(1))
+                    .env("CONCAT_GPU", "software")
+                    .spawn()
+            });
+            if let Err(error) = again {
+                log::error!("close: could not start again: {error}");
+            }
+        }
         leave(1);
     }
     halt_exports();

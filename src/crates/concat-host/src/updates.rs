@@ -660,7 +660,7 @@ pub fn restart(project: Option<&Path>) -> Result<(), String> {
     if cfg!(windows) {
         // The project is saved and its lock let go before this is called,
         // so the new window can open it straight away.
-        return detach(Command::new(target).args(&args));
+        return detach(Command::new(target).args(&args).env_remove("CONCAT_GPU"));
     }
     detach(
         Command::new("sh")

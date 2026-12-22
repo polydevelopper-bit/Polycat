@@ -19,7 +19,9 @@
 
 ## On the PC
 - Windows 8.1 64-bit, fully updated (the C runtime comes from those updates).
-- Update the Intel HD Graphics driver: the window draws with OpenGL.
+- Update the Intel HD Graphics driver: the window draws with OpenGL 2.1 or newer.
+  If OpenGL fails, Polycat restarts itself drawing in software; the log says why.
+  The GPU draws the window only. Video, effects and export run on the CPU.
 - To force the OpenGL window: in a Command Prompt run `set CONCAT_GPU=gpu` then `polycat.exe`.
   If the window is black or garbled, `set CONCAT_GPU=software` draws it on the CPU instead
   (slower). Check `echo %CONCAT_GPU%` is not left set to `software` by mistake.
