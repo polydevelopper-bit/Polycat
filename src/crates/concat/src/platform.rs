@@ -284,7 +284,7 @@ impl DropHandler {
             on_pressed_away: Box::new(on_pressed_away),
             on_focus_gained: Box::new(on_focus_gained),
             on_exiting: Box::new(on_exiting),
-            edges: cfg!(not(target_os = "macos")),
+            edges: OWN_WINDOW_BUTTONS,
             edge: None,
         }
     }
@@ -644,11 +644,13 @@ pub fn select_backend(
     #[cfg(target_os = "windows")]
     {
         use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
-        selector = selector.with_winit_window_attributes_hook(|attributes| {
-            attributes
-                .with_decorations(false)
-                .with_undecorated_shadow(true)
-        });
+        if !NATIVE_FRAME {
+            selector = selector.with_winit_window_attributes_hook(|attributes| {
+                attributes
+                    .with_decorations(false)
+                    .with_undecorated_shadow(true)
+            });
+        }
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -815,7 +817,16 @@ pub fn report_startup_failure(error: &str) {
 /// Whether the strip should draw its own window buttons: everywhere the
 /// platform's decorations were taken off, which is everywhere but macOS,
 /// where the traffic lights stay the window's.
-pub const OWN_WINDOW_BUTTONS: bool = !MACOS;
+pub const OWN_WINDOW_BUTTONS: bool = !MACOS && !NATIVE_FRAME;
+
+/// The legacy build on Windows keeps the system's own title bar and frame.
+/// A frameless window with the undecorated shadow leaves Windows 8.1's
+/// caption and border where they were when the window is drawn with
+/// OpenGL: the picture lands about 30 pixels low and 8 to the right of
+/// where the pointer thinks it is, and every button has to be clicked
+/// above where it is drawn. A window with its frame has no such gap, and
+/// Windows looks after resizing, snapping and maximising itself.
+pub const NATIVE_FRAME: bool = cfg!(all(feature = "legacy", target_os = "windows"));
 
 /// A shortcut as this platform writes it, from the parts a `@keys` takes:
 /// `["Control", "Shift", "Z"]` reads ⇧⌘Z on a Mac and Ctrl+Shift+Z on
