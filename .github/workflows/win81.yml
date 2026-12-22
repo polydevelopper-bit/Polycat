@@ -31,7 +31,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 240
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: ilammy/msvc-dev-cmd@v1
 
@@ -42,7 +42,7 @@ jobs:
 
       - name: Cache FFmpeg
         id: ff
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: C:\ff
           key: ff-win81-${{ env.FFMPEG_TAG }}-${{ hashFiles('.github/workflows/win81.yml') }}
@@ -174,7 +174,7 @@ jobs:
         shell: pwsh
         run: Compress-Archive stage\Polycat-win81 Polycat-win81-x64.zip
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Polycat-win81-x64
           path: Polycat-win81-x64.zip
