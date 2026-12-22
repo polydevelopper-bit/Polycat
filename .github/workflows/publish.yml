@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: "Successful build run ID"
-        required: true
+        description: "Build run ID (leave empty for the latest successful build)"
+        required: false
         type: string
 
 permissions:
@@ -15,28 +15,20 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Download existing artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: Concat-win81-x64
-          path: build
-          run-id: ${{ inputs.run_id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Package build
-        run: |
-          cd build
-          zip -r ../Concat-win81-x64.zip .
-
-      - name: Publish release
+      - name: Download the build and publish it
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ inputs.run_id }}
+          TAG: release-${{ github.run_number }}-${{ github.run_attempt }}
         run: |
-          gh release create win81-v1 \
-            Concat-win81-x64.zip \
-            --title "Concat Windows 8.1 v1" \
-            --notes "Windows 8.1 x64 build." \
-            --verify-tag
+          set -euo pipefail
+          if [ -z "$RUN_ID" ]; then
+            RUN_ID=$(gh run list --workflow win81.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          fi
+          SHA=$(gh run view "$RUN_ID" --json headSha --jq .headSha)
+          gh run download "$RUN_ID" --name Polycat-win81-x64 --dir build
+          gh release create "$TAG" build/Polycat-win81-x64.zip \
+            --title "Polycat for Windows 8.1 ($TAG)" \
+            --notes "Windows 8.1 x64 build from commit $SHA."
