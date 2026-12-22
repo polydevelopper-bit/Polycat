@@ -73,7 +73,7 @@ impl fmt::Display for ImportError {
             ImportError::NotJson(why) => {
                 write!(f, "the project's file is not readable JSON: {why}")
             }
-            ImportError::NotAnEdit => f.write_str("the file is not a project of an earlier Concat"),
+            ImportError::NotAnEdit => f.write_str("the file is not a project of an earlier Polycat"),
             ImportError::TooLarge => {
                 f.write_str("the project holds more than a document can count")
             }

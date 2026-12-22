@@ -1691,6 +1691,15 @@ fn shelves(
         if meta.id == ADJUST_ID || !keep(package) {
             continue;
         }
+        // The legacy build draws on the CPU: an effect with no CPU version
+        // would show nothing, so it is not on the shelf.
+        if cfg!(feature = "legacy")
+            && kind != PackageKind::Transition
+            && package.pass(&Default::default(), None).is_some()
+            && !concat_render::draws_on_cpu(&meta.id)
+        {
+            continue;
+        }
         let category = if meta.category.is_empty() {
             "Other".to_owned()
         } else {
@@ -3835,7 +3844,7 @@ mod tests {
     fn home_folder_is_under_home_with_native_separators() {
         let home = std::env::home_dir().expect("a home directory");
         let folder = std::path::PathBuf::from(home_folder("Desktop/Concat"));
-        assert_eq!(folder, home.join("Desktop").join("Concat"));
+        assert_eq!(folder, home.join("Desktop").join("Polycat"));
         #[cfg(windows)]
         assert!(!folder.to_string_lossy().contains('/'));
     }

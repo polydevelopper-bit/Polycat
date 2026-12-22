@@ -1087,19 +1087,6 @@ export component SettingsDialog inherits Sheet {
                     switched(on) => { root.proxies-changed(on); }
                 }
 
-                // On, the effects, filters and transitions the library
-                // has gained arrive at start, in the background. Off,
-                // nothing is asked for and the shelves keep what they have.
-                DialogSection {
-                    ruled: false;
-                    title: I18n.t("settings.library");
-                    hint: I18n.t("settings.libraryHint");
-                    switchable: true;
-                    on: root.data.library;
-                    open: false;
-                    switched(on) => { root.library-changed(on); }
-                }
-
                 // On, the next launch opens with the panels where this one
                 // left them, and the window at its size. Off, every launch
                 // starts on the default arrangement.
@@ -1414,7 +1401,7 @@ export component SettingsDialog inherits Sheet {
                     ruled: false;
                     first: true;
                     title: I18n.t("settings.scriptsAndApps");
-                    hint: I18n.t("settings.servesConcatApiWhile");
+                    hint: I18n.t("settings.servesPolycatApiWhile");
                     switchable: true;
                     on: root.data.server-enabled;
                     switched(on) => { root.server-enabled-changed(on); }
@@ -1693,86 +1680,17 @@ export component SettingsDialog inherits Sheet {
                             font-weight: Theme.weight-title;
                         }
 
-                        Text {
-                            text: root.data.update-status;
-                            color: Theme.fg-muted;
-                            font-size: Theme.fs-prose;
-                            wrap: word-wrap;
-                        }
-
                         HorizontalLayout {
                             alignment: start;
 
                             Button {
-                                label: root.data.checking
-                                    ? I18n.t("settings.checkingForUpdates")
-                                    : I18n.t("settings.checkForUpdates");
-                                enabled: !root.data.checking;
+                                label: "GitHub";
                                 clicked => { root.check-updates(); }
                             }
                         }
                     }
                 }
 
-                DialogSection {
-
-                    ruled: false;
-                    title: I18n.t("settings.switchVersion");
-                    hint: I18n.t("settings.switchVersionNote");
-
-                    VerticalLayout {
-                        spacing: 8px;
-
-                        HorizontalLayout {
-                            spacing: 8px;
-
-                            Select {
-                                horizontal-stretch: 1;
-                                options: root.versions;
-                                details: root.version-details;
-                                current: root.data.version-choice;
-                                placeholder: I18n.t("settings.noReleasesYet");
-                                enabled: root.versions.length > 0 && !root.data.installing;
-                                changed(index) => { root.version-chosen(index); }
-                            }
-
-                            if !root.data.installing: Button {
-                                label: I18n.t("settings.install");
-                                glyph: Glyph.import;
-                                primary: true;
-                                enabled: root.data.can-install;
-                                clicked => { root.install-version(); }
-                            }
-
-                            if root.data.installing: Button {
-                                label: I18n.t("common.cancel");
-                                glyph: Glyph.close;
-                                ghost: true;
-                                clicked => { root.install-cancel(); }
-                            }
-                        }
-
-                        if root.data.install-note != "": Text {
-                            text: root.data.install-note;
-                            color: Theme.fg-muted;
-                            font-size: Theme.fs-prose;
-                            wrap: word-wrap;
-                        }
-
-                        if root.data.installing: VerticalLayout {
-                            spacing: 6px;
-
-                            Progress { value: root.data.install-progress; }
-
-                            Text {
-                                text: root.data.install-transferred;
-                                color: Theme.fg-muted;
-                                font-family: Theme.font-technical;
-                                font-size: Theme.fs-sm;
-                            }
-                        }
-                    }
-                }
             }
 
             if root.data.tab == 5: VerticalLayout {

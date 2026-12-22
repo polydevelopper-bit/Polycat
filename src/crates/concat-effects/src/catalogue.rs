@@ -269,7 +269,7 @@ impl Package {
         if manifest.effect.kind.is_visual() {
             if !manifest.scene_linear() {
                 return Err(invalid(
-                    "a picture package written for format 1, which this Concat no longer \
+                    "a picture package written for format 1, which this Polycat no longer \
                      draws: it needs `format = 2` and a shader (see the package guide)"
                         .to_owned(),
                 ));
@@ -1506,12 +1506,19 @@ impl Catalogue {
         let package = self.get(id)?;
         let shader = package.transition()?;
         let values = package.resolve(params);
-        Some(shader.pass(
+        let mut pass = shader.pass(
             &values,
             &package.manifest.params,
             progress.clamp(0.0, 1.0) as f32,
             package.lut.clone(),
-        ))
+        );
+        // The shape the CPU draws it by when there is no GPU.
+        pass.xfade = package
+            .manifest
+            .transition
+            .as_ref()
+            .and_then(|transition| transition.xfade.clone());
+        Some(pass)
     }
 
     fn passes_with(

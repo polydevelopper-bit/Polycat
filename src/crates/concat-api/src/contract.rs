@@ -45,7 +45,7 @@ pub fn contract_schema() -> Value {
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": ID,
-        "title": "Concat API",
+        "title": "Polycat API",
         "apiVersion": API_VERSION,
         "concat": env!("CARGO_PKG_VERSION"),
         "request": request,

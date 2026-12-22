@@ -343,7 +343,7 @@ pub fn cpu_backend() -> Result<String, String> {
                 }
             }
             Err(format!(
-                "whisper's CPU kernels (ggml-cpu-*) are missing from {} - reinstall Concat",
+                "whisper's CPU kernels (ggml-cpu-*) are missing from {} - reinstall Polycat",
                 folders[0].display()
             ))
         })
@@ -379,7 +379,7 @@ fn whisper_gpu() -> Result<String, String> {
         // whisper's too: the device that froze the machine is the one it
         // would run on.
         if std::env::var("CONCAT_GPU").is_ok_and(|v| v.trim().eq_ignore_ascii_case("software")) {
-            return Err("Concat draws in software, which keeps the GPU out of it".to_owned());
+            return Err("Polycat draws in software, which keeps the GPU out of it".to_owned());
         }
         // SAFETY: lookups in ggml's registry of devices, which ggml guards
         // itself; descriptions are C strings ggml owns for the life of the
@@ -487,7 +487,7 @@ fn speech_spans(dirs: &AppDirs, samples: &[f32], threads: usize) -> Option<Vec<(
     let spans = vad_model(dirs).and_then(|path| {
         let path = path
             .to_str()
-            .ok_or_else(|| format!("{} is not a path Concat can open", path.display()))?
+            .ok_or_else(|| format!("{} is not a path Polycat can open", path.display()))?
             .to_owned();
         let mut context_params = WhisperVadContextParams::new();
         context_params.set_n_threads(threads as i32);

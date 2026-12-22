@@ -513,7 +513,7 @@ pub(crate) fn charge(bytes: u64) -> Option<Charge> {
                 let mb = |bytes: u64| bytes as f64 / (1024.0 * 1024.0);
                 log::info!(
                     "hardware: a decoder of {:.0} MB would not fit on the card (budget {:.0} MB, \
-                     Concat uses {:.0} MB, decoders hold {:.0} MB); readers past it decode on the CPU",
+                     Polycat uses {:.0} MB, decoders hold {:.0} MB); readers past it decode on the CPU",
                     mb(bytes),
                     mb(room.budget),
                     mb(room.usage),

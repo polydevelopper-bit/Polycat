@@ -373,7 +373,7 @@ fn rules_sit_where_the_face_puts_them() {
 /// its own.
 #[test]
 fn a_face_that_does_not_say_has_its_rules_from_the_em() {
-    let (no_under, neither) = ("Concat Rule Probe A", "Concat Rule Probe B");
+    let (no_under, neither) = ("Polycat Rule Probe A", "Polycat Rule Probe B");
     let a = face_without(no_under, &[*b"post"]);
     let b = face_without(neither, &[*b"post", *b"OS/2"]);
     let parsed = ttf_parser::Face::parse(&a, 0).expect("A parses");

@@ -553,7 +553,7 @@ fn run_with<J: Job>(
 fn stopped<J: Job>() -> String {
     format!(
         "The {} stopped before it finished: the process doing it closed unexpectedly. \
-         Concat's log says why.",
+         Polycat's log says why.",
         J::NAME
     )
 }
@@ -1060,7 +1060,7 @@ mod tests {
         assert_eq!(
             why,
             "The play stopped before it finished: the process doing it closed unexpectedly. \
-             Concat's log says why."
+             Polycat's log says why."
         );
     }
 

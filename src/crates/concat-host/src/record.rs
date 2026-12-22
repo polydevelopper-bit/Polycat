@@ -39,6 +39,20 @@ pub(crate) fn device_name(device: &cpal::Device) -> Option<String> {
         .map(|description| description.name().to_owned())
 }
 
+/// The speakers to play through. On Windows 8.1 cpal's "default device"
+/// is opened by a route only Windows 10 has ("the system cannot find the
+/// file specified"), so the listed device with the same id is used instead.
+pub(crate) fn default_output(host: &cpal::Host) -> Option<cpal::Device> {
+    use cpal::traits::{DeviceTrait, HostTrait};
+
+    let default = host.default_output_device()?;
+    if !cfg!(target_vendor = "win7") {
+        return Some(default);
+    }
+    let listed = default.id().ok().and_then(|id| host.device_by_id(&id));
+    Some(listed.unwrap_or(default))
+}
+
 /// The microphones the system offers, by the names it gives them, the
 /// default first when it says which that is. Empty when there are none or
 /// the system will not list them.
@@ -352,7 +366,7 @@ fn run(
             cpal::SampleFormat::U16 => input::<u16>(&device, &config, events, shared),
             cpal::SampleFormat::I32 => input::<i32>(&device, &config, events, shared),
             other => Err(format!(
-                "the microphone records {other:?} samples, which Concat does not read"
+                "the microphone records {other:?} samples, which Polycat does not read"
             )),
         }?;
         stream
@@ -706,7 +720,7 @@ pub fn repair(path: &Path) -> Result<bool, String> {
         || &head[36..40] != b"data"
     {
         return Err(format!(
-            "{} is not a recording Concat wrote",
+            "{} is not a recording Polycat wrote",
             path.display()
         ));
     }

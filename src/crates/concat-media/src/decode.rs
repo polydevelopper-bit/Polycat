@@ -160,6 +160,9 @@ pub struct DecodeOptions {
     /// decoded frame. Never for anything a person will watch or export: the
     /// frame is near the instant, not at it.
     pub keyframes_only: bool,
+    /// Skips the codec's deblocking: a little blockier, a quarter quicker.
+    /// For a working copy that is looked at small.
+    pub rough: bool,
     /// A picture for a glance - a filmstrip tile a few dozen pixels high -
     /// where being a frame or two away from the instant and a little
     /// blocky are invisible: the codec skips its deblocking and the frames
@@ -243,6 +246,12 @@ impl DecodeOptions {
     /// Decodes keyframes only. See [`DecodeOptions::keyframes_only`].
     pub fn nearest_keyframes(mut self) -> Self {
         self.keyframes_only = true;
+        self
+    }
+
+    /// Skips deblocking. See [`DecodeOptions::rough`].
+    pub fn roughly(mut self) -> Self {
+        self.rough = true;
         self
     }
 
@@ -1008,8 +1017,10 @@ impl Decoder {
                 ffmpeg::sys::FF_THREAD_FRAME | ffmpeg::sys::FF_THREAD_SLICE
             };
             (*raw).thread_count = i32::from(threads);
-            if options.glance {
+            if options.rough || options.glance {
                 (*raw).skip_loop_filter = ffmpeg::sys::AVDiscard::ALL;
+            }
+            if options.glance {
                 (*raw).skip_frame = ffmpeg::sys::AVDiscard::NONREF;
             }
         }

@@ -703,7 +703,7 @@ fn detach(command: &mut Command) -> Result<(), String> {
 /// One GET, read whole as text. GitHub wants a user agent and says so with
 /// a 403 otherwise.
 fn get_text(url: &str) -> Result<String, String> {
-    let agent = format!("Concat/{}", Version::current());
+    let agent = format!("Polycat/{}", Version::current());
     let response = crate::net::get(
         url,
         std::time::Duration::from_secs(20),

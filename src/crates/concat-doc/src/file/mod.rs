@@ -214,22 +214,22 @@ pub enum Refused {
 impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Refused::NotText => f.write_str("this is not a Concat project: it is not text"),
+            Refused::NotText => f.write_str("this is not a Polycat project: it is not text"),
             Refused::NotJson(why) => write!(f, "this project's file is damaged: {why}"),
-            Refused::NotAProject => f.write_str("this is not a Concat project"),
+            Refused::NotAProject => f.write_str("this is not a Polycat project"),
             Refused::Earlier => f.write_str(
-                "this project was saved by an earlier Concat, whose projects this one does not open",
+                "this project was saved by an earlier Polycat, whose projects this one does not open",
             ),
             Refused::Later(edition) => write!(
                 f,
-                "this project was saved by a later Concat, in edition {edition} of its format; \
+                "this project was saved by a later Polycat, in edition {edition} of its format; \
                  this one reads edition {EDITION}"
             ),
             Refused::Needs(features) => {
                 let names: Vec<String> = features.iter().map(|f| format!("\"{f}\"")).collect();
                 write!(
                     f,
-                    "this project needs a later Concat: it uses {}, which this one does not have",
+                    "this project needs a later Polycat: it uses {}, which this one does not have",
                     names.join(" and ")
                 )
             }

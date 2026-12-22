@@ -1951,7 +1951,7 @@ fn drawn_on<T>(
     if strict && left_out {
         return Err(
             "this frame has effects or HDR that cannot be drawn now: the graphics \
-             device was lost, and previews are drawn on the CPU without them until Concat \
+             device was lost, and previews are drawn on the CPU without them until Polycat \
              restarts"
                 .to_owned(),
         );
@@ -3155,8 +3155,15 @@ impl Device<'_> {
         }
         if self.compositor.left_out() {
             if *self.losses == 0 {
+                if cfg!(target_vendor = "win7") {
+                    return Err(format!(
+                        "the frame at {:.3}s has an effect or HDR this PC cannot draw (it has \
+                         no GPU); remove the effect there and export again",
+                        time.as_f64()
+                    ));
+                }
                 return Err(format!(
-                    "Concat draws in software, with no GPU, and the frame at {:.3}s has effects \
+                    "Polycat draws in software, with no GPU, and the frame at {:.3}s has effects \
                      or HDR that only the GPU draws; the export stops rather than write it \
                      without them. Draw on the GPU in Settings > General exports it",
                     time.as_f64()
@@ -5138,7 +5145,7 @@ mod tests {
         footage.path = source.to_string_lossy().into_owned();
         footage.media_width = Some(64);
         footage.media_height = Some(64);
-        let nested = root.join("Movies").join("Concat");
+        let nested = root.join("Movies").join("Polycat");
         let request = ExportRequest {
             canvas: [0, 0, 0, 255],
             output: nested.join("out.mp4").to_string_lossy().into_owned(),
@@ -5677,7 +5684,7 @@ mod tests {
         assert_eq!(frames, 6, "every frame written");
 
         let mut effected = footage;
-        effected.effects = vec![AppliedFilter::new("concat.mono")];
+        effected.effects = vec![AppliedFilter::new("concat.bloom-pulse")];
         let dead = WgpuCompositor::new().expect("it opened a moment ago");
         dead.lose_device();
         let output = dir.join("effected.mp4");

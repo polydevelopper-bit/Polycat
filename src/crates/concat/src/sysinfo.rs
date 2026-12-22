@@ -80,7 +80,7 @@ pub fn system_facts() -> Vec<(String, String)> {
     let mut facts = vec![
         (
             t("sysinfo.application"),
-            format!("Concat {}", env!("CARGO_PKG_VERSION")),
+            format!("Polycat {}", env!("CARGO_PKG_VERSION")),
         ),
         (
             t("sysinfo.build"),
@@ -89,7 +89,7 @@ pub fn system_facts() -> Vec<(String, String)> {
         // The renderer, the first question to ask about anything that looks
         // wrong on screen. One now, but a bug report outlives the build it
         // came from, and an older one may have drawn with FemtoVG.
-        (t("sysinfo.renderer"), "Skia".into()),
+        (t("sysinfo.renderer"), renderer_label().into()),
         // The adapter the window and the monitor draw on, and whether it is
         // a GPU at all. A machine that fell back to WARP looks like any
         // other in the window, and the difference was the whole story of
@@ -124,4 +124,19 @@ pub fn system_facts() -> Vec<(String, String)> {
         ));
     }
     facts
+}
+
+/// What draws the window: Skia in the standard build; in the legacy one,
+/// OpenGL, or the CPU when software was asked for.
+fn renderer_label() -> &'static str {
+    if !cfg!(feature = "legacy") {
+        return "Skia";
+    }
+    let software = std::env::var("CONCAT_GPU")
+        .is_ok_and(|value| value.trim().eq_ignore_ascii_case("software"));
+    if software {
+        "Software (CPU)"
+    } else {
+        "OpenGL (FemtoVG)"
+    }
 }

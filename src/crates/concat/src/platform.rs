@@ -655,7 +655,7 @@ pub fn select_backend(
     // or a task switcher files the running window under the launcher it
     // came from - its icon, its pin - rather than as an unknown app. Slint
     // ignores it off Linux and the BSDs.
-    let _ = slint::set_xdg_app_id("concat");
+    let _ = slint::set_xdg_app_id("polycat");
     Ok(gpu)
 }
 
@@ -794,13 +794,13 @@ mod terminate {
 /// nowhere. The log file is named so the reader has something to attach.
 /// https://github.com/jub0t/Concat/issues/135
 pub fn report_startup_failure(error: &str) {
-    let mut description = format!("Concat could not start.\n\n{error}");
+    let mut description = format!("Polycat could not start.\n\n{error}");
     if let Some(path) = concat_host::logs::current() {
         description.push_str(&format!("\n\nLog: {}", path.display()));
     }
     rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Error)
-        .set_title("Concat")
+        .set_title("Polycat")
         .set_description(description)
         .set_buttons(rfd::MessageButtons::Ok)
         .show();
@@ -1032,7 +1032,7 @@ mod tests {
         std::fs::write(&file, b"x").unwrap();
 
         assert_eq!(dialog_start(&made), Some(made.as_path()));
-        assert_eq!(dialog_start(&made.join("Concat")), Some(made.as_path()));
+        assert_eq!(dialog_start(&made.join("Polycat")), Some(made.as_path()));
         assert_eq!(
             dialog_start(&made.join("not").join("yet").join("made")),
             Some(made.as_path())

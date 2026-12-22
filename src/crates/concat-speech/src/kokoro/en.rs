@@ -1750,7 +1750,7 @@ mod tests {
         let dir = crate::kokoro::tests::installed_dir();
         let lexicon = Lexicon::load(&dir, "us", false).expect("installed");
         let ps = lexicon.phonemize(
-            "Concat is a video editor. On March 3rd, 2025, it cost $0 and read 1,200 words in 4.5 seconds.",
+            "Polycat is a video editor. On March 3rd, 2025, it cost $0 and read 1,200 words in 4.5 seconds.",
         );
         println!("{ps}");
         assert!(ps.contains("vˈɪdiO"));

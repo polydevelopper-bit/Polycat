@@ -148,7 +148,7 @@ pub enum SettingsMsg {
 }
 
 /// The Version page's index in the column of pages.
-const VERSION_PAGE: i32 = 6;
+const UPDATES_PAGE: &str = "https://github.com/polydevelopper-bit/Polycat";
 /// The Scripts and apps page's index: leaving it drops what was typed
 /// there and not applied.
 const SERVER_PAGE: i32 = 4;
@@ -372,12 +372,6 @@ impl SettingsPane {
                     self.drop_server_draft();
                 }
                 self.tab = index;
-                // The Version page looks for the releases the first time it
-                // is opened in a run, so it has something to say and to list
-                // without a press; the button looks again.
-                if index == VERSION_PAGE && !self.checked {
-                    self.check_updates();
-                }
             }
             SettingsMsg::ShortcutCapture(id) => self.capturing = Some(id),
             SettingsMsg::ShortcutReset(id) => {
@@ -674,7 +668,12 @@ impl SettingsPane {
                 }
                 self.refresh(studio);
             }
-            SettingsMsg::CheckUpdates => self.check_updates(),
+            SettingsMsg::CheckUpdates => {
+                // Polycat never checks for updates: it is updated by hand.
+                if let Err(error) = platform::open_link(UPDATES_PAGE) {
+                    studio.notify(&tf("start.couldNotOpenLink", &[&UPDATES_PAGE, &error]), true);
+                }
+            }
             SettingsMsg::UpdatesFetched(result) => {
                 self.checking = false;
                 match result {
@@ -713,13 +712,13 @@ impl SettingsPane {
                 match result {
                     Ok(Installed::InstallerRunning) => {
                         log::info!(
-                            "update: the installer for {version} is running · Concat closes for it"
+                            "update: the installer for {version} is running · Polycat closes for it"
                         );
                         studio.notify(&tf("settings.installerOpened", &[&version]), false);
                         quit_for_switch("for an update", || {});
                     }
                     Ok(Installed::Replaced) => {
-                        log::info!("update: {version} is in place · Concat starts it");
+                        log::info!("update: {version} is in place · Polycat starts it");
                         studio.notify(&tf("settings.versionInstalled", &[&version]), false);
                         quit_for_switch("for an update", move || {
                             if let Err(error) = updates::relaunch() {
@@ -1402,7 +1401,7 @@ pub(crate) fn restart(project: Option<std::path::PathBuf>) {
     quit_for_switch("restarting for a setting", move || {
         if let Err(error) = updates::restart(project.as_deref()) {
             log::warn!(
-                "close: wanted Concat started again after this one closes, and could not arrange it: {error}; start it by hand"
+                "close: wanted Polycat started again after this one closes, and could not arrange it: {error}; start it by hand"
             );
         }
     });
@@ -1447,7 +1446,7 @@ const LOG_LEVEL_NAMES: [&str; 5] = ["Errors only", "Warnings", "Normal", "Debug"
 /// [`SourcePreference::ALL`]'s order, for the log's line.
 const DOWNLOAD_SOURCE_NAMES: [&str; 5] = [
     "Automatic",
-    "Concat's mirror",
+    "Polycat's mirror",
     "hf-mirror.com",
     "Original source",
     "Custom URL",

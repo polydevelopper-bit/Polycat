@@ -20,6 +20,7 @@
 
 pub mod compositor;
 pub mod gpu;
+mod kernels;
 mod ladder;
 pub mod memory;
 pub mod metrics;
@@ -30,6 +31,7 @@ pub mod upscale;
 
 pub use compositor::{Compositor, Drawn};
 pub use gpu::{ForgedShader, Rung, ShaderForge, WgpuCompositor};
+pub use kernels::draws as draws_on_cpu;
 pub use ladder::{CpuRung, Ladder};
 pub use metrics::ssim;
 pub use plan::{

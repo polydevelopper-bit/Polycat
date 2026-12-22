@@ -24,7 +24,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // with no standard output - is not a reason to panic.
     if launch == Ok(Launch::Version) {
         use std::io::Write;
-        let _ = writeln!(std::io::stdout(), "concat {}", env!("CARGO_PKG_VERSION"));
+        let _ = writeln!(std::io::stdout(), "polycat {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     // The API's contract, for a client generator or the docs: no log, no
@@ -108,7 +108,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         }
         let served = concat_mcp::run(mode).map_err(|error| {
-            log::error!("api: the MCP server for an agent stopped: {error}; Concat exits");
+            log::error!("api: the MCP server for an agent stopped: {error}; Polycat exits");
             slint::PlatformError::Other(error)
         });
         log::logger().flush();

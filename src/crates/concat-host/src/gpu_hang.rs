@@ -70,7 +70,7 @@ impl concat_render::gpu::HangWatch for Watch {
                 let _ = std::fs::write(dir.join(ADAPTER), adapter);
                 *mark = Some(wire);
                 log::warn!(
-                    "gpu: a frame on {adapter} has not finished in {}; should Concat not live through it, the next start keeps off this GPU",
+                    "gpu: a frame on {adapter} has not finished in {}; should Polycat not live through it, the next start keeps off this GPU",
                     concat_log::span(concat_render::gpu::OVERDUE)
                 );
             }
@@ -161,7 +161,7 @@ fn take_from(folder: &Path) -> Option<String> {
         if Tripwire::tripped(&dir) {
             let adapter = named(&dir.join(ADAPTER));
             log::warn!(
-                "gpu: the last run ended while a frame on {adapter} was overdue: the machine froze, or Concat was stopped waiting"
+                "gpu: the last run ended while a frame on {adapter} was overdue: the machine froze, or Polycat was stopped waiting"
             );
             found.get_or_insert(adapter);
             let _ = std::fs::remove_dir_all(&dir);

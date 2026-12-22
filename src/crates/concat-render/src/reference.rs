@@ -8,8 +8,8 @@
 //!
 //! The picture of a layer is made the way [`crate::plan`] describes: the
 //! crop, the flips and the fit, then the mask, the fades and the wipes at
-//! the placement. Effects are the GPU's alone and are left out here, as are
-//! treatments; [`leaves_out`] says when a frame had any. A deep picture is
+//! the placement. Effects and treatments with a CPU kernel are drawn (see
+//! `kernels`); [`leaves_out`] says when a frame had one without. A deep picture is
 //! drawn from its top eight bits.
 //!
 //! The frame is drawn in bands of rows, one a core, every layer in order
@@ -43,13 +43,31 @@ impl Compositor for CpuCompositor {
         to: &Frame,
         pass: &TransitionPass,
     ) -> Option<Frame> {
-        let xfade = pass.xfade.as_deref()?;
+        let xfade = pass.xfade.as_deref().or_else(|| stand_in(&pass.key))?;
         crate::transitions::combine(from, to, xfade, pass.progress)
     }
 
     fn render(&mut self, plan: &FramePlan) -> Frame {
         render_in_bands(plan, band_rows(plan.width, plan.height))
     }
+}
+
+/// The nearest plain shape for a packaged transition that names none, so
+/// every built-in one moves on the CPU instead of only dissolving.
+fn stand_in(key: &str) -> Option<&'static str> {
+    let (package, _) = key.split_once('@')?;
+    Some(match package.strip_prefix("concat.")? {
+        "linear-wipe" | "rgb-split-wipe" => "wipeleft",
+        "luma-wipe" => "fade",
+        "shape-wipe" => "circleopen",
+        "blinds" => "horzopen",
+        "cube" | "push" => "slideleft",
+        "slide" => "coverleft",
+        "spin" | "swirl" => "zoomin",
+        "glitch-transition" => "pixelize",
+        "fade-white" => "fadewhite",
+        _ => return None,
+    })
 }
 
 /// [`CpuCompositor::render`], in bands of `rows` rows.
@@ -70,14 +88,47 @@ fn render_in_bands(plan: &FramePlan, rows: usize) -> Frame {
                 .map(top_bytes)
         })
         .collect();
-    let layers: Vec<Placed<'_>> = plan
-        .layers
+    // Bottom to top, stopping at each treatment to run it over what is
+    // drawn so far.
+    let mut drawn = 0;
+    for treatment in &plan.treatments {
+        let under = drawn
+            + plan.layers[drawn..]
+                .iter()
+                .take_while(|layer| layer.track < treatment.track)
+                .count();
+        draw_layers(&mut ground, plan, &shallow, drawn..under, rows);
+        drawn = under;
+        let strength = treatment.strength.clamp(0.0, 1.0);
+        if strength > 0.0 {
+            let mut treated = ground.clone();
+            let since = (f64::from(plan.seconds()) - treatment.start) as f32;
+            crate::kernels::run(&mut treated, &treatment.effects, plan.seconds(), since);
+            ground = if strength < 1.0 {
+                mix_frames(&ground, &treated, strength)
+            } else {
+                treated
+            };
+        }
+    }
+    draw_layers(&mut ground, plan, &shallow, drawn..plan.layers.len(), rows);
+    ground
+}
+
+fn draw_layers(
+    ground: &mut Frame,
+    plan: &FramePlan,
+    shallow: &[Option<Frame>],
+    which: std::ops::Range<usize>,
+    rows: usize,
+) {
+    let layers: Vec<Placed<'_>> = plan.layers[which.clone()]
         .iter()
-        .zip(&shallow)
+        .zip(&shallow[which])
         .filter_map(|(layer, shallow)| Placed::of(plan, layer, shallow.as_ref()))
         .collect();
     if layers.is_empty() {
-        return ground;
+        return;
     }
     let width = plan.width;
     let stride = width as usize * BYTES_PER_PIXEL;
@@ -93,7 +144,6 @@ fn render_in_bands(plan: &FramePlan, rows: usize) -> Frame {
             draw_band(band, 0, width, &layers);
         }
     });
-    ground
 }
 
 impl CpuCompositor {
@@ -106,9 +156,17 @@ impl CpuCompositor {
     /// draws, nothing left out of it.
     pub fn leaves_out(plan: &FramePlan) -> bool {
         plan.output != Signal::Sdr
-            || !plan.treatments.is_empty()
+            || plan.treatments.iter().any(|treatment| {
+                treatment
+                    .effects
+                    .iter()
+                    .any(|pass| !crate::kernels::draws(&pass.package))
+            })
             || plan.layers.iter().any(|layer| {
-                !layer.effects.is_empty()
+                layer
+                    .effects
+                    .iter()
+                    .any(|pass| !crate::kernels::draws(&pass.package))
                     || layer.source.as_ref().is_some_and(|source| {
                         source.depth() == Depth::Sixteen && source.signal() != Signal::Sdr
                     })
@@ -156,6 +214,8 @@ struct Placed<'a> {
     flip_v: bool,
     weigh: Weighing<'a>,
     aligned: bool,
+    /// Nothing weighs the picture: an opaque texel is copied as it is.
+    solid: bool,
 }
 
 impl<'a> Placed<'a> {
@@ -177,6 +237,14 @@ impl<'a> Placed<'a> {
             } else {
                 (Cow::Borrowed(source), geometry, layer.flip_h, layer.flip_v)
             };
+        let picture = if layer.effects.is_empty() {
+            picture
+        } else {
+            let mut treated = picture.into_owned();
+            let since = (plan.time.as_f64() - layer.clip_start.as_f64()) as f32;
+            crate::kernels::run(&mut treated, &layer.effects, plan.seconds(), since);
+            Cow::Owned(treated)
+        };
         let shading = layer.shading();
         let weigh = Weighing {
             plain: layer.blend == Blend::Normal
@@ -197,6 +265,11 @@ impl<'a> Placed<'a> {
             flip_v,
             weigh,
             aligned,
+            solid: opacity >= 1.0
+                && layer.blend == Blend::Normal
+                && layer.mask.is_none()
+                && !layer.masks.cuts()
+                && layer.transitions.is_empty(),
         })
     }
 }
@@ -212,7 +285,9 @@ fn draw_band(band: &mut [u8], top: u32, width: u32, layers: &[Placed<'_>]) {
         width,
     };
     for layer in layers {
-        if layer.aligned {
+        if layer.aligned && layer.solid {
+            copy_aligned(&mut band, &layer.picture, &layer.geometry, &layer.weigh);
+        } else if layer.aligned {
             blend_aligned(&mut band, &layer.picture, &layer.geometry, &layer.weigh);
         } else {
             blend_transformed(
@@ -481,6 +556,39 @@ fn overlap(offset: i32, source: u32, destination: u32) -> Option<(u32, u32, u32)
     (count > 0).then_some((dst_start as u32, src_start as u32, count as u32))
 }
 
+/// An aligned layer nothing weighs: opaque rows are copied whole, which is
+/// every row of ordinary video. A row with any transparency is blended.
+fn copy_aligned(band: &mut Band<'_>, picture: &Frame, geometry: &Geometry, weigh: &Weighing<'_>) {
+    let (x, y) = geometry.corner();
+    let Some((dst_x, src_x, columns)) = overlap(x, picture.width(), band.width) else {
+        return;
+    };
+    let Some((dst_y, src_y, rows)) = overlap(y - band.top as i32, picture.height(), band.rows)
+    else {
+        return;
+    };
+    let src_stride = picture.width() as usize * BYTES_PER_PIXEL;
+    let dst_stride = band.width as usize * BYTES_PER_PIXEL;
+    let span = columns as usize * BYTES_PER_PIXEL;
+    for row in 0..rows as usize {
+        let from = (src_y as usize + row) * src_stride + src_x as usize * BYTES_PER_PIXEL;
+        let to = (dst_y as usize + row) * dst_stride + dst_x as usize * BYTES_PER_PIXEL;
+        let source = &picture.pixels()[from..from + span];
+        let target = &mut band.pixels[to..to + span];
+        if source.chunks_exact(BYTES_PER_PIXEL).all(|p| p[3] == 255) {
+            target.copy_from_slice(source);
+            continue;
+        }
+        for (src, dst) in source
+            .chunks_exact(BYTES_PER_PIXEL)
+            .zip(target.chunks_exact_mut(BYTES_PER_PIXEL))
+        {
+            let sample = std::array::from_fn(|c| f32::from(src[c]));
+            weigh.blend_into(dst, sample, 0.5, 0.5);
+        }
+    }
+}
+
 /// Blends a picture placed by whole pixels, texel for pixel: the aligned
 /// case, no resampling.
 fn blend_aligned(band: &mut Band<'_>, picture: &Frame, geometry: &Geometry, weigh: &Weighing<'_>) {
@@ -644,6 +752,25 @@ mod tests {
 
     fn render(width: u32, height: u32, layers: Vec<PlannedLayer>) -> Frame {
         CpuCompositor.render(&plan(width, height, layers))
+    }
+
+    /// `cargo test --release -p concat-render plain_speed -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn plain_speed() {
+        let plan = plan(
+            1280,
+            720,
+            vec![layer(solid(1280, 720, [90, 120, 200, 255]))],
+        );
+        let start = std::time::Instant::now();
+        for _ in 0..20 {
+            std::hint::black_box(CpuCompositor.render(&plan));
+        }
+        println!(
+            "plain 720p layer: {:.1} ms",
+            start.elapsed().as_secs_f64() * 50.0
+        );
     }
 
     fn solid(width: u32, height: u32, rgba: [u8; 4]) -> Frame {
@@ -1054,5 +1181,28 @@ mod tests {
         assert_eq!(overlap(-2, 4, 4), Some((0, 2, 2)));
         assert_eq!(overlap(4, 4, 4), None);
         assert_eq!(overlap(-4, 4, 4), None);
+    }
+}
+
+#[cfg(test)]
+mod stand_in_tests {
+    use concat_effects::Catalogue;
+
+    use super::*;
+
+    #[test]
+    fn every_built_in_transition_has_a_shape_on_the_cpu() {
+        let catalogue = Catalogue::builtin();
+        for package in catalogue.packages() {
+            let id = &package.manifest.effect.id;
+            let Some(pass) = catalogue.transition_pass(id, &Default::default(), 0.5) else {
+                continue;
+            };
+            let from = Frame::black(64, 36);
+            let mut to = Frame::black(64, 36);
+            to.fill([200, 100, 50, 255]);
+            let drawn = CpuCompositor.combine(64, 36, 0.0, &from, &to, &pass);
+            assert!(drawn.is_some(), "{id} {:?}", pass.xfade);
+        }
     }
 }

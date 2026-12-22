@@ -585,7 +585,10 @@ fn box_columns(source: &[u8], target: &mut [u8], width: usize, height: usize, ra
     let scale = (1u32 << 16) / span;
     in_rows(target, width, |top, band| {
         let mut sum = vec![0u32; stride];
-        let (low, high) = (top as isize - radius as isize, top as isize + radius as isize);
+        let (low, high) = (
+            top as isize - radius as isize,
+            top as isize + radius as isize,
+        );
         for y in low..=high {
             for (s, p) in sum.iter_mut().zip(row_at(source, stride, height, y)) {
                 *s += u32::from(*p);
@@ -666,7 +669,7 @@ fn remap(frame: &mut Frame, from: impl Fn(usize, usize, usize) -> (f32, f32) + S
 }
 
 /// Whether the CPU draws `package`.
-pub(crate) fn draws(package: &str) -> bool {
+pub fn draws(package: &str) -> bool {
     is_colour(package)
         || matches!(
             package,
@@ -678,12 +681,19 @@ pub(crate) fn draws(package: &str) -> bool {
                 | "concat.pixelate"
                 | "concat.chromatic-aberration"
                 | "concat.flash"
+                | "concat.glitch"
+                | "concat.kaleidoscope"
+                | "concat.halftone"
+                | "concat.corona"
+                | "concat.film-grain"
+                | "concat.shake"
+                | "concat.zoom-pulse"
         )
 }
 
 /// Runs `passes` over `frame` in order; those with no kernel are skipped.
 /// `clip_time` is how long the layer has been on screen, in seconds.
-pub(crate) fn run(frame: &mut Frame, passes: &[ShaderPass], clip_time: f32) {
+pub(crate) fn run(frame: &mut Frame, passes: &[ShaderPass], time: f32, clip_time: f32) {
     if frame.width() == 0 || frame.height() == 0 {
         return;
     }
@@ -797,10 +807,267 @@ pub(crate) fn run(frame: &mut Frame, passes: &[ShaderPass], clip_time: f32) {
                     }
                 }
             }
+            "concat.glitch" => glitch(frame, v("amount"), v("speed"), v("split"), time),
+            "concat.kaleidoscope" => {
+                let wedge = std::f32::consts::TAU / v("pieces").round().clamp(3.0, 16.0);
+                let turn_by = time * v("spin").clamp(0.0, 100.0) / 100.0 * 0.8;
+                let zoom = 1.0 - 0.65 * v("zoom").clamp(0.0, 100.0) / 100.0;
+                move_pixels(frame, |x, y| {
+                    let (px, py) = (x - w / 2.0, y - h / 2.0);
+                    let turn = (py.atan2(px) + turn_by).rem_euclid(wedge);
+                    let (sin, cos) = (turn - wedge * 0.5).abs().sin_cos();
+                    let r = px.hypot(py) * zoom;
+                    (
+                        mirrored(cos * r + w / 2.0, w),
+                        mirrored(sin * r + h / 2.0, h),
+                    )
+                });
+            }
+            "concat.halftone" => halftone(frame, v("size").max(2.0)),
+            "concat.corona" => corona(
+                frame,
+                v("threshold").clamp(20.0, 95.0) / 100.0,
+                v("radius").clamp(4.0, 60.0),
+                v("amount").clamp(0.0, 100.0) * 0.018,
+                v("cool").clamp(0.0, 100.0) / 100.0,
+            ),
+            "concat.film-grain" => grain(frame, v("amount"), time),
+            "concat.shake" => shake(
+                frame,
+                v("style").round() as i32,
+                v("amount").clamp(0.0, 100.0) / 50.0,
+                v("speed").clamp(0.0, 100.0),
+                v("rotation").clamp(0.0, 100.0) / 50.0,
+                time,
+            ),
+            "concat.zoom-pulse" => {
+                let beat = 60.0 / v("bpm").clamp(40.0, 240.0);
+                let since = clip_time.max(0.0).rem_euclid(beat);
+                let zoom =
+                    1.0 + 0.2 * v("amount").clamp(0.0, 100.0) / 100.0 * (-5.0 * since / beat).exp();
+                move_pixels(frame, |x, y| {
+                    (
+                        (x - w / 2.0) / zoom + w / 2.0,
+                        (y - h / 2.0) / zoom + h / 2.0,
+                    )
+                });
+            }
             _ => {}
         }
     }
     flush(frame, &mut waiting);
+}
+
+/// The shaders' `hash`, bit for bit, so a glitch breaks where upstream's does.
+fn hash(x: f32, y: f32, seed: f32) -> f32 {
+    let mut h = x.to_bits()
+        ^ y.to_bits().wrapping_mul(0x9e37_79b9)
+        ^ seed.to_bits().wrapping_mul(0x85eb_ca6b);
+    h = (h ^ (h >> 16)).wrapping_mul(0x7feb_352d);
+    h = (h ^ (h >> 15)).wrapping_mul(0x846c_a68b);
+    h ^= h >> 16;
+    (h >> 8) as f32 / 16_777_216.0
+}
+
+/// `at` folded back into `0..size`, mirroring at each edge.
+fn mirrored(at: f32, size: f32) -> f32 {
+    let m = at.rem_euclid(2.0 * size);
+    if m > size { 2.0 * size - m } else { m }
+}
+
+/// Redraws every pixel whole from wherever `from` says for its centre.
+fn move_pixels(frame: &mut Frame, from: impl Fn(f32, f32) -> (f32, f32) + Sync) {
+    let width = frame.width() as usize;
+    let height = frame.height() as usize;
+    let source = frame.pixels().to_vec();
+    in_rows(frame.pixels_mut(), width, |top, band| {
+        for (row, line) in band.chunks_exact_mut(width * 4).enumerate() {
+            for (x, pixel) in line.chunks_exact_mut(4).enumerate() {
+                let (sx, sy) = from(x as f32 + 0.5, (top + row) as f32 + 0.5);
+                let sx = (sx.max(0.0) as usize).min(width - 1);
+                let sy = (sy.max(0.0) as usize).min(height - 1);
+                let at = (sy * width + sx) * 4;
+                pixel.copy_from_slice(&source[at..at + 4]);
+            }
+        }
+    });
+}
+
+fn glitch(frame: &mut Frame, amount: f32, speed: f32, split: f32, time: f32) {
+    let width = frame.width() as usize;
+    let height = frame.height() as usize;
+    let (w, h) = (width as f32, height as f32);
+    let a = amount.clamp(0.0, 100.0) / 100.0;
+    let n = (time * speed.clamp(1.0, 30.0)).floor();
+    let wild = if hash(n, 3.0, 7.0) >= 0.6 - 0.5 * a {
+        1.0
+    } else {
+        0.0
+    };
+    let g = a * (0.4 + 0.6 * hash(n, 5.0, 7.0)) * wild;
+    let across = 3.0 + 9.0 * hash(n, 11.0, 7.0);
+    let down = 6.0 + 20.0 * hash(n, 13.0, 7.0);
+    let source = frame.pixels().to_vec();
+    in_rows(frame.pixels_mut(), width, |top, band| {
+        for (row, line) in band.chunks_exact_mut(width * 4).enumerate() {
+            let y = top + row;
+            let v = (y as f32 + 0.5) / h;
+            let tear_row = (v * h / 2.0).floor();
+            let torn = hash(tear_row, n, 23.0) >= 0.985 - 0.05 * g;
+            let pull = if torn {
+                (hash(tear_row, n, 29.0) - 0.5) * 0.1 * g
+            } else {
+                0.0
+            };
+            let dim = if (v * h / 3.0).fract() >= 0.5 {
+                1.0 - 0.2 * a
+            } else {
+                1.0
+            };
+            let dim = (dim.powf(1.0 / 2.4) * 256.0) as u32;
+            for (x, pixel) in line.chunks_exact_mut(4).enumerate() {
+                let u = (x as f32 + 0.5) / w;
+                let (cx, cy) = ((u * across).floor(), (v * down).floor());
+                let hit = hash(cx + n * 7.0, cy + n * 3.0, 17.0) >= 1.0 - 0.4 * g;
+                let jump = if hit {
+                    (hash(cx, cy, n + 19.0) - 0.5) * 0.25 * g
+                } else {
+                    0.0
+                };
+                let at = u + jump + pull;
+                let at = if torn { at.rem_euclid(1.0) } else { at };
+                let burst = if hit { 3.0 } else { 1.0 };
+                let reach = (0.002 + 0.012 * g * burst) * split.clamp(0.0, 100.0) / 100.0;
+                let read = |u: f32, c: usize| {
+                    let sx = ((u * w).max(0.0) as usize).min(width - 1);
+                    source[(y * width + sx) * 4 + c]
+                };
+                let mut rgb = [read(at + reach, 0), read(at, 1), read(at - reach, 2)];
+                if hit && hash(cx, cy, n + 31.0) >= 0.75 {
+                    rgb.rotate_left(1);
+                }
+                for (out, value) in pixel.iter_mut().zip(rgb) {
+                    *out = ((u32::from(value) * dim) >> 8) as u8;
+                }
+            }
+        }
+    });
+}
+
+/// Black dots on white, a dot a cell, sized by how dark the cell's middle is.
+fn halftone(frame: &mut Frame, cell: f32) {
+    let width = frame.width() as usize;
+    let height = frame.height() as usize;
+    let source = frame.pixels().to_vec();
+    in_rows(frame.pixels_mut(), width, |top, band| {
+        for (row, line) in band.chunks_exact_mut(width * 4).enumerate() {
+            let y = (top + row) as f32 + 0.5;
+            let my = ((y / cell).floor() + 0.5) * cell;
+            let mut held = (f32::MIN, 0.0);
+            for (x, pixel) in line.chunks_exact_mut(4).enumerate() {
+                let x = x as f32 + 0.5;
+                let mx = ((x / cell).floor() + 0.5) * cell;
+                if held.0 != mx {
+                    let at = (my as usize).min(height - 1) * width + (mx as usize).min(width - 1);
+                    let light = |c: usize| (f32::from(source[at * 4 + c]) / 255.0).powf(2.4);
+                    let seen = luma([light(0), light(1), light(2)]).clamp(0.0, 1.0);
+                    held = (
+                        mx,
+                        (1.0 - seen).sqrt() * cell * std::f32::consts::FRAC_1_SQRT_2,
+                    );
+                }
+                let radius = held.1;
+                let away = (x - mx).hypot(y - my);
+                let paper = smoothstep(radius - 0.75, radius + 0.75, away);
+                let level = (paper.powf(1.0 / 2.4) * 255.0).round() as u8;
+                pixel[..3].fill(level);
+            }
+        }
+    });
+}
+
+/// A wide cool glow off the highlights, made at a quarter size.
+fn corona(frame: &mut Frame, onset: f32, radius: f32, lift: f32, cool: f32) {
+    let width = frame.width() as usize;
+    let height = frame.height() as usize;
+    let (small_w, small_h) = (width.div_ceil(4), height.div_ceil(4));
+    let mut small = Frame::transparent(small_w as u32, small_h as u32);
+    for (i, out) in small.pixels_mut().chunks_exact_mut(4).enumerate() {
+        let x = (i % small_w * 4 + 1).min(width - 1);
+        let y = (i / small_w * 4 + 1).min(height - 1);
+        let p = &frame.pixels()[(y * width + x) * 4..][..4];
+        let level = luma([p[0], p[1], p[2]].map(|v| f32::from(v) / 255.0));
+        let glow = level * smoothstep(onset, (onset + 0.3).min(1.0), level);
+        out.fill((glow * 255.0).round() as u8);
+    }
+    let sigma = radius / 100.0 * 0.5 * width.max(height) as f32 / 4.0;
+    gaussian(&mut small, sigma.max(1.0));
+    let tone =
+        [0.55, 0.78, 1.0].map(|cold: f32| ((1.0 + (cold - 1.0) * cool) * lift * 256.0) as u32);
+    let small = small.pixels();
+    in_rows(frame.pixels_mut(), width, |top, band| {
+        for (row, line) in band.chunks_exact_mut(width * 4).enumerate() {
+            let from = (top + row) / 4 * small_w;
+            for (x, pixel) in line.chunks_exact_mut(4).enumerate() {
+                let glow = u32::from(small[(from + x / 4) * 4]);
+                for c in 0..3 {
+                    pixel[c] = (u32::from(pixel[c]) + ((glow * tone[c]) >> 8)).min(255) as u8;
+                }
+            }
+        }
+    });
+}
+
+fn grain(frame: &mut Frame, amount: f32, time: f32) {
+    let width = frame.width() as usize;
+    let seed = (time * 7.31).fract();
+    // A step of `n` in ACEScct log is a gain in light; this is it on levels.
+    let gains: [u32; 64] = std::array::from_fn(|i| {
+        let n = (i as f32 + 0.5) / 64.0 - 0.5;
+        ((n * amount * 0.008 * 17.52 / 2.4).exp2() * 256.0).round() as u32
+    });
+    in_rows(frame.pixels_mut(), width, |top, band| {
+        for (row, line) in band.chunks_exact_mut(width * 4).enumerate() {
+            for (x, pixel) in line.chunks_exact_mut(4).enumerate() {
+                let noise = hash(x as f32, (top + row) as f32, seed);
+                let gain = gains[((noise * 64.0) as usize).min(63)];
+                for value in &mut pixel[..3] {
+                    *value = ((u32::from(*value) * gain) >> 8).min(255) as u8;
+                }
+            }
+        }
+    });
+}
+
+/// A hand-held camera: a drift and tilt from smooth noise, zoomed in enough
+/// to hide most of the edge.
+fn shake(frame: &mut Frame, style: i32, amount: f32, speed: f32, rotation: f32, time: f32) {
+    let (w, h) = (frame.width() as f32, frame.height() as f32);
+    let (reach, tilt, rate) = match style {
+        1 => (0.008, 0.006, 14.0),
+        2 => (0.035, 0.022, 7.0),
+        _ => (0.016, 0.014, 1.4),
+    };
+    let (reach, tilt) = (reach * amount, tilt * amount * rotation);
+    let t = time * rate * ((speed - 50.0) / 25.0).exp2();
+    let wobble = |t: f32, seed: f32| {
+        let i = t.floor();
+        let f = t - i;
+        let a = hash(i, seed, 5.0) * 2.0 - 1.0;
+        let b = hash(i + 1.0, seed, 5.0) * 2.0 - 1.0;
+        a + (b - a) * f * f * f * (f * (f * 6.0 - 15.0) + 10.0)
+    };
+    let dx = (wobble(t, 1.0) * 0.75 + wobble(t * 2.3, 2.0) * 0.25) * reach * h;
+    let dy = (wobble(t, 3.0) * 0.75 + wobble(t * 2.3, 4.0) * 0.25) * reach * h;
+    let angle = (wobble(t * 0.8, 5.0) * 0.8 + wobble(t * 1.9, 6.0) * 0.2) * tilt;
+    let (sin, cos) = angle.sin_cos();
+    let zoom = (tilt.cos() + tilt.sin() * (w / h).max(h / w)) * (1.0 + 2.0 * reach);
+    move_pixels(frame, |x, y| {
+        let (px, py) = (x - w / 2.0 - dx, y - h / 2.0 - dy);
+        let sx = (cos * px + sin * py) / zoom + w / 2.0;
+        let sy = (cos * py - sin * px) / zoom + h / 2.0;
+        (mirrored(sx, w), mirrored(sy, h))
+    });
 }
 
 /// A colour parameter, packed `0xRRGGBBAA`, kept whole: `f32` would not.
@@ -816,7 +1083,7 @@ mod tests {
 
     use super::*;
 
-    const DRAWN: [&str; 17] = [
+    const DRAWN: [&str; 24] = [
         "adjust",
         "exposure",
         "contrast",
@@ -834,6 +1101,13 @@ mod tests {
         "pixelate",
         "chromatic-aberration",
         "flash",
+        "glitch",
+        "kaleidoscope",
+        "halftone",
+        "corona",
+        "film-grain",
+        "shake",
+        "zoom-pulse",
     ];
 
     fn pass(name: &str, set: &[(&str, f64)]) -> ShaderPass {
@@ -860,7 +1134,7 @@ mod tests {
             let pass = pass(name, &[]);
             assert!(draws(&pass.package), "{name}");
             let mut frame = picture(64, 36);
-            run(&mut frame, &[pass], 0.0);
+            run(&mut frame, &[pass], 1.0, 0.0);
             assert!(
                 frame.pixels().chunks_exact(4).all(|p| p[3] == 255),
                 "{name}"
@@ -873,7 +1147,7 @@ mod tests {
         for name in ["adjust", "exposure", "contrast", "saturation"] {
             let mut frame = picture(256, 256);
             let before = frame.pixels().to_vec();
-            run(&mut frame, &[pass(name, &[])], 0.0);
+            run(&mut frame, &[pass(name, &[])], 1.0, 0.0);
             let worst = frame
                 .pixels()
                 .iter()
@@ -914,10 +1188,10 @@ mod tests {
             for name in DRAWN {
                 let passes = [pass(name, &[])];
                 let source = picture(width, height);
-                run(&mut source.clone(), &passes, 0.0);
+                run(&mut source.clone(), &passes, 1.0, 0.0);
                 let start = std::time::Instant::now();
                 for _ in 0..10 {
-                    run(&mut source.clone(), &passes, 0.0);
+                    run(&mut source.clone(), &passes, 1.0, 0.0);
                 }
                 let ms = start.elapsed().as_secs_f64() * 100.0;
                 println!("{height}p {name}: {ms:.1} ms");

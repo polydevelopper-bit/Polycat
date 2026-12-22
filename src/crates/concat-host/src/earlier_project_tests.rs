@@ -188,7 +188,7 @@ fn a_manifest_that_cannot_be_imported_fails_and_the_folder_is_untouched() {
     let root = folder(scratch.path(), "Old", manifest);
     let before = contents(&root);
     let error = open(&root).err().expect("refused");
-    assert!(error.contains("earlier Concat"), "{error}");
+    assert!(error.contains("earlier Polycat"), "{error}");
     assert!(error.contains("left as it was"), "{error}");
     assert_eq!(contents(&root), before);
 }

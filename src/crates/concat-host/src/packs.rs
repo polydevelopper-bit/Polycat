@@ -708,7 +708,7 @@ mod tests {
         serde_json::json!({
             "format": 1,
             "slug": "concat-library",
-            "name": "Concat Library",
+            "name": "Polycat Library",
             "version": "1",
             "licence": "LicenseRef-Concat-Library",
             "credit": "",

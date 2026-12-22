@@ -147,7 +147,7 @@ pub(crate) fn start(data: &Path) -> u8 {
     };
     if settled.rung > before {
         log::warn!(
-            "gpu guard: the last run crashed in the phone's graphics driver ({}); this phone draws with {how} until Concat or the phone updates",
+            "gpu guard: the last run crashed in the phone's graphics driver ({}); this phone draws with {how} until Polycat or the phone updates",
             crash.as_deref().and_then(crashed_in).unwrap_or("?")
         );
     } else if settled.rung > 0 {
@@ -216,7 +216,7 @@ mod tests {
         let path = dir.join("gpu-guard");
         let kept = Kept {
             rung: 1,
-            holds_for: "Concat 0.2.14 · Android 13".to_owned(),
+            holds_for: "Polycat 0.2.14 · Android 13".to_owned(),
         };
         kept.write(&path);
         assert_eq!(Kept::read(&path), kept);

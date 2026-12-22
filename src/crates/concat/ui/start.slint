@@ -1772,11 +1772,6 @@ component WideHome inherits Rectangle {
 
         /// New, Open and Import, with 8px between.
         property <length> verbs-h: 3 * 44px + 2 * 8px;
-        property <length> links-h: Links.desk.length * 34px;
-        property <length> news-h: 156px;
-        /// The news card is the one thing here a short window can do
-        /// without: the verbs and the links keep their room first.
-        property <bool> news: self.height >= self.verbs-h + self.links-h + self.news-h + 64px;
 
         VerticalLayout {
             padding: 12px;
@@ -1806,22 +1801,7 @@ component WideHome inherits Rectangle {
 
             Rectangle { vertical-stretch: 1; }
 
-            if side.news: NewsCard {
-                height: side.news-h;
-                small: true;
-                title: I18n.t("start.onTheWeb");
-                note: I18n.t("start.onTheWebNote");
-                clicked => { root.link("website"); }
-            }
 
-            VerticalLayout {
-                padding-top: 4px;
-
-                for item in Links.desk: SideLink {
-                    item: item;
-                    clicked => { root.link(item.name); }
-                }
-            }
         }
     }
 
@@ -2113,36 +2093,6 @@ component NarrowHome inherits Rectangle {
                 enabled: !root.busy;
                 opened => { root.open-recent(project.path); }
                 forgotten => { root.forget-recent(project.path); }
-            }
-
-            Rectangle { height: 32px; }
-
-            NewsCard {
-                height: 150px;
-                compact: true;
-                title: I18n.t("start.onTheWeb");
-                note: I18n.t("start.onTheWebNote");
-                clicked => { root.link("website"); }
-            }
-
-            Rectangle { height: 12px; }
-
-            // The page's links, as the sidebar's foot has them on a desk:
-            // one line each, on one surface.
-            Rectangle {
-                border-radius: Theme.r-lg;
-                background: Theme.launch-panel;
-                height: list.preferred-height;
-
-                list := VerticalLayout {
-                    padding: 6px;
-
-                    for item in Links.desk: SideLink {
-                        height: 44px;
-                        item: item;
-                        clicked => { root.link(item.name); }
-                    }
-                }
             }
         }
     }

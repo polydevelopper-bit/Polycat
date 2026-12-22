@@ -278,7 +278,10 @@ impl MonitorPane {
                     }
                 }),
             Ok(Picture::Pixels(bytes, width, height, _)) => {
-                if !self.told_slow && studio.host.monitor.drawn_slowly() {
+                if !self.told_slow
+                    && !cfg!(feature = "legacy")
+                    && studio.host.monitor.drawn_slowly()
+                {
                     self.told_slow = true;
                     studio.warn(&t("monitor.drawnSlowly"));
                 }
@@ -327,7 +330,8 @@ impl MonitorPane {
         doc_view::showing(doc)
             .and_then(|id| self.quality.get(&id.to_string()))
             .copied()
-            .unwrap_or(1)
+            // A quarter for the legacy build: the CPU draws every frame.
+            .unwrap_or(if cfg!(feature = "legacy") { 2 } else { 1 })
     }
 
     /// The frame's size at a quality tier: the output scaled, rounded to

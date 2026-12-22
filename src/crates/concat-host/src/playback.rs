@@ -1538,8 +1538,6 @@ fn supervise_stream(
     events: Arc<dyn PlaybackEvents>,
     last_active: Arc<Mutex<Vec<ActiveClip>>>,
 ) {
-    use cpal::traits::HostTrait;
-
     // The callback drains this through a try-lock: uncontended in steady
     // state (the supervisor only takes it between streams), and a missed
     // drain on a contended tick is caught on the next callback.
@@ -1549,8 +1547,7 @@ fn supervise_stream(
 
     loop {
         let host = cpal::default_host();
-        let built = host
-            .default_output_device()
+        let built = crate::record::default_output(&host)
             .ok_or_else(|| "no audio output device".to_owned())
             .and_then(|device| {
                 let name = crate::record::device_name(&device).unwrap_or_default();
@@ -1583,8 +1580,7 @@ fn supervise_stream(
                         );
                         break;
                     }
-                    let current = cpal::default_host()
-                        .default_output_device()
+                    let current = crate::record::default_output(&cpal::default_host())
                         .and_then(|d| crate::record::device_name(&d));
                     if let Some(current) = current
                         && current != device_name

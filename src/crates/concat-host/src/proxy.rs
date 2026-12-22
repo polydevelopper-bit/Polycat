@@ -35,7 +35,55 @@ use concat_media::{ColorRange, EncodeOptions, Encoder, FrameSink, Priority, Rate
 /// The proxy's long side is the original's divided by this, and never
 /// shorter than [`SHORTEST_LONG_SIDE`].
 const DIVISOR: u32 = 4;
-const SHORTEST_LONG_SIDE: u32 = 960;
+// The legacy build keeps them small: 360p, a third of 540p's work to write.
+const SHORTEST_LONG_SIDE: u32 = if cfg!(target_vendor = "win7") {
+    640
+} else {
+    960
+};
+
+/// One thread on a two-core machine, which then keeps a core for the window.
+const THREADS: u16 = if cfg!(target_vendor = "win7") { 1 } else { 2 };
+
+/// Runs the writing thread below everything else on Windows, so a copy
+/// being written never takes a core from the window.
+struct Gently(#[cfg(windows)] i32);
+
+impl Gently {
+    fn begin() -> Gently {
+        #[cfg(windows)]
+        {
+            unsafe extern "system" {
+                fn GetCurrentThread() -> isize;
+                fn GetThreadPriority(thread: isize) -> i32;
+                fn SetThreadPriority(thread: isize, priority: i32) -> i32;
+            }
+            // SAFETY: plain calls on the current thread's pseudo-handle.
+            unsafe {
+                let thread = GetCurrentThread();
+                let before = GetThreadPriority(thread);
+                SetThreadPriority(thread, -2);
+                Gently(before)
+            }
+        }
+        #[cfg(not(windows))]
+        Gently()
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Gently {
+    fn drop(&mut self) {
+        unsafe extern "system" {
+            fn GetCurrentThread() -> isize;
+            fn SetThreadPriority(thread: isize, priority: i32) -> i32;
+        }
+        // SAFETY: as in `begin`.
+        unsafe {
+            SetThreadPriority(GetCurrentThread(), self.0);
+        }
+    }
+}
 
 /// What a proxy is written as, in its name: a copy written to another
 /// recipe is another copy. Bumped when the recipe changes, so the copies
@@ -257,6 +305,7 @@ pub fn write(
     (width, height): (u32, u32),
     range: Option<ColorRange>,
 ) -> Result<(), String> {
+    let _gently = Gently::begin();
     let info = concat_media::probe(source).map_err(|error| error.to_string())?;
     let (rate, signal) = info
         .video
@@ -280,7 +329,8 @@ pub fn write(
     let options = DecodeOptions::default()
         .scaled_to(width, height)
         .in_software()
-        .threaded(2)
+        .roughly()
+        .threaded(THREADS)
         .in_range(range)
         .deep(hdr);
     let mut decoder = Decoder::open(source, &options).map_err(|error| error.to_string())?;
@@ -301,7 +351,7 @@ pub fn write(
         // HEVC in ten bits costs the CPU far more than H.264 does; the
         // media engine does it for nothing where there is one.
         hardware: hdr,
-        threads: 2,
+        threads: THREADS,
         software_only: false,
     };
     let mut encoder = if hdr {

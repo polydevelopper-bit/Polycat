@@ -162,7 +162,7 @@ impl CaptionPackage {
         };
         if file.format > FORMAT {
             return Err(fail(format!(
-                "written for a newer Concat (format {}); this one reads format {FORMAT}",
+                "written for a newer Polycat (format {}); this one reads format {FORMAT}",
                 file.format
             )));
         }
@@ -737,7 +737,7 @@ order = "shuffle"
     #[test]
     fn a_bad_package_is_refused_and_says_why() {
         let cases = [
-            ("format = 1", "format = 7", "newer Concat"),
+            ("format = 1", "format = 7", "newer Polycat"),
             ("id = \"someone.bold\"", "id = \"concat.mine\"", "ship with"),
             ("id = \"someone.bold\"", "id = \"Bold\"", "not an id"),
             (

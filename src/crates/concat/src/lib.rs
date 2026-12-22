@@ -170,7 +170,7 @@ pub(crate) fn closing(how: &str) {
 pub fn report_startup_failure(error: &slint::PlatformError) {
     let error = error.to_string();
     // "could not start" right after the topic: the smoke scripts look for it.
-    log::error!("start: could not start the window: {error}; Concat says so in a dialog and quits");
+    log::error!("start: could not start the window: {error}; Polycat says so in a dialog and quits");
     platform::report_startup_failure(&error);
 }
 
@@ -434,7 +434,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                     terminating.set(true);
                     if let Err(error) = studio.close_project() {
                         log::error!(
-                            "close: saving {} before quitting failed: {error}; Concat quits without it",
+                            "close: saving {} before quitting failed: {error}; Polycat quits without it",
                             studio.project_name
                         );
                     }
@@ -642,16 +642,6 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         },
         |_, _, _, ()| {},
     );
-
-    // Who is signed in to the Hub, asked on a worker; the account button
-    // shows the name kept from the last launch meanwhile. Nothing is sent
-    // when nobody is signed in, and a smoke run asks nothing of a network.
-    if smoke == Smoke::No {
-        shell
-            .studio
-            .borrow_mut()
-            .handle(Msg::Account(AccountMsg::Recall));
-    }
 
     // Handed over once, here, and never replaced: a fresh model is a reset,
     // and a reset rebuilds every row that hangs off it.
@@ -3337,7 +3327,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     // anything else can end the process, and the exit says it failed.
     if let Err(error) = &result {
         log::error!(
-            "close: the window could not run: {error}; Concat quits, and the next launch starts safe"
+            "close: the window could not run: {error}; Polycat quits, and the next launch starts safe"
         );
         // The mark stays: the next launch starts safe.
         if let Some(watch) = &startup_mark {
@@ -3512,7 +3502,7 @@ fn wind_down(
     }
     if exporter.is_busy() {
         log::warn!(
-            "close: wanted the export stopped before quitting, but it ran on past {}; Concat quits anyway",
+            "close: wanted the export stopped before quitting, but it ran on past {}; Polycat quits anyway",
             concat_log::span(EXPORT_GRACE)
         );
         return false;
@@ -3555,15 +3545,20 @@ fn safe_start() -> (Option<concat_host::jobs::Tripwire>, SafeStart) {
     };
     let mark = dirs.data.join("startup");
     let mut preferences = prefs::Preferences::load(&dirs);
-    let died = concat_host::jobs::Tripwire::tripped(&mark);
+    // The legacy build never falls back to software by itself: the window's
+    // OpenGL is what keeps it quick, and one start closed by hand would
+    // otherwise leave it slow for good. `CONCAT_GPU=software` and the
+    // switch in Settings still do it, when asked.
+    let legacy = cfg!(feature = "legacy");
+    let died = concat_host::jobs::Tripwire::tripped(&mark) && !legacy;
     let mut changed = preferences.settle_start(died, &concat_host::machine::build());
     // A frame a GPU never finished since the last start, or a run that
     // ended waiting for one: the machine froze, or nearly. Kept off for
     // everything until the person turns the GPU back on (#994).
-    let hung = concat_host::gpu_hang::take_last(&dirs);
+    let hung = concat_host::gpu_hang::take_last(&dirs).filter(|_| !legacy);
     if let Some(card) = hung.clone() {
         log::warn!(
-            "start: {card} did not finish a frame last time; Concat keeps off the GPU and draws in software until Draw on the GPU is turned back on"
+            "start: {card} did not finish a frame last time; Polycat keeps off the GPU and draws in software until Draw on the GPU is turned back on"
         );
         preferences.gpu_hung = Some(card);
         changed = true;
@@ -3600,7 +3595,7 @@ fn safe_start() -> (Option<concat_host::jobs::Tripwire>, SafeStart) {
         // good after any start that failed. So the line says all three.
         Err(_) if preferences.software_gpu => {
             log::info!(
-                "start: {how} · the setting that draws on the GPU is off (turned off in Settings, by --software, or by Concat 0.2.8 after a start that failed)"
+                "start: {how} · the setting that draws on the GPU is off (turned off in Settings, by --software, or by Polycat 0.2.8 after a start that failed)"
             );
         }
         // The launch that set it has said so in `settle_start` already.

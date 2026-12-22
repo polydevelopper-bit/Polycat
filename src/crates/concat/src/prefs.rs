@@ -614,7 +614,7 @@ impl Preferences {
 
     /// Whether the library's packs are fetched; see `library_sync`.
     pub fn syncs_library(&self) -> bool {
-        self.library_sync.unwrap_or(true)
+        false
     }
 
     /// Which of `names` — the theme's accents, in its order — the remembered
