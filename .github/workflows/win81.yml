@@ -69,6 +69,9 @@ jobs:
           nmake -f win32/Makefile.msc zlib.lib CFLAGS="-nologo -MD -O2 -D_WIN32_WINNT=0x0602 -I."
           cp zlib.lib /c/ff/lib/zlib.lib
           cp zlib.h zconf.h /c/ff/include/
+          # FFmpeg defines HAVE_UNISTD_H as 0 here, and zlib only asks whether
+          # it is defined, so it would include a header MSVC does not have.
+          sed -i 's/^#ifdef HAVE_UNISTD_H/#if HAVE_UNISTD_H/' /c/ff/include/zconf.h
           cd ..
           git clone --depth 1 --branch "$FFMPEG_TAG" https://github.com/FFmpeg/FFmpeg.git
           cd FFmpeg
