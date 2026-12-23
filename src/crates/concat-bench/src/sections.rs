@@ -68,7 +68,10 @@ pub fn system(report: &mut Report) {
     report.line(format!("ffmpeg: {}", concat_media::linked_version()));
     let source = vec![7u8; 8 * 1024 * 1024];
     let mut target = vec![0u8; source.len()];
-    let stat = measure(300, || target.copy_from_slice(std::hint::black_box(&source)));
+    let stat = measure(300, || {
+        target.copy_from_slice(std::hint::black_box(&source));
+        std::hint::black_box(&mut target);
+    });
     report.line(format!(
         "memory copy: {:.1} GB/s",
         source.len() as f64 / 1e9 / (stat.avg_ms / 1000.0)
@@ -110,9 +113,29 @@ pub fn codecs(report: &mut Report) {
     concat_media::init();
     let mut missing = Vec::new();
     for name in [
-        "h264", "hevc", "vp8", "vp9", "av1", "libdav1d", "mpeg4", "mpeg2video", "mjpeg", "png",
-        "gif", "webp", "bmp", "tiff", "prores", "aac", "mp3", "opus", "vorbis", "flac",
-        "pcm_s16le", "wmav2", "ac3",
+        "h264",
+        "hevc",
+        "vp8",
+        "vp9",
+        "av1",
+        "libdav1d",
+        "mpeg4",
+        "mpeg2video",
+        "mjpeg",
+        "png",
+        "gif",
+        "webp",
+        "bmp",
+        "tiff",
+        "prores",
+        "aac",
+        "mp3",
+        "opus",
+        "vorbis",
+        "flac",
+        "pcm_s16le",
+        "wmav2",
+        "ac3",
     ] {
         if ffmpeg::decoder::find_by_name(name).is_none() {
             missing.push(name);
@@ -121,7 +144,14 @@ pub fn codecs(report: &mut Report) {
     report.line(format!("decoders missing: {}", list(&missing)));
     let mut missing = Vec::new();
     for name in [
-        "libx264", "h264_mf", "libopenh264", "aac", "mjpeg", "mpeg4", "prores_ks", "png",
+        "libx264",
+        "h264_mf",
+        "libopenh264",
+        "aac",
+        "mjpeg",
+        "mpeg4",
+        "prores_ks",
+        "png",
         "pcm_s16le",
     ] {
         if ffmpeg::encoder::find_by_name(name).is_none() {
@@ -152,7 +182,10 @@ pub fn selftest_effects(report: &mut Report) {
     let (mut ok, mut dead) = (0, 0);
     for package in catalogue.packages() {
         let kind = package.kind();
-        if matches!(kind, concat_effects::manifest::Kind::Transition | concat_effects::manifest::Kind::Audio) {
+        if matches!(
+            kind,
+            concat_effects::manifest::Kind::Transition | concat_effects::manifest::Kind::Audio
+        ) {
             continue;
         }
         let id = package.manifest.effect.id.clone();
@@ -191,11 +224,17 @@ pub fn selftest_effects(report: &mut Report) {
             ok += 1;
         }
     }
-    report.line(format!("drawn and changing the picture: {ok}; drawn but changing nothing: {dead}"));
+    report.line(format!(
+        "drawn and changing the picture: {ok}; drawn but changing nothing: {dead}"
+    ));
     report.line(format!(
         "not drawn on this PC, so not on the shelf ({}): {}",
         not_drawn.len(),
-        if not_drawn.is_empty() { "none".into() } else { not_drawn.join(" ") }
+        if not_drawn.is_empty() {
+            "none".into()
+        } else {
+            not_drawn.join(" ")
+        }
     ));
     if ok + dead + not_drawn.len() == 0 {
         report.line(NOT_ENOUGH);
@@ -246,10 +285,15 @@ pub fn selftest_transitions(report: &mut Report) {
             fine += 1;
         } else {
             problems += 1;
-            report.line(format!("PROBLEM {id} (shape {shape}): {}", notes.join(", ")));
+            report.line(format!(
+                "PROBLEM {id} (shape {shape}): {}",
+                notes.join(", ")
+            ));
         }
     }
-    report.line(format!("transitions fine: {fine}; with problems: {problems}"));
+    report.line(format!(
+        "transitions fine: {fine}; with problems: {problems}"
+    ));
 }
 
 pub fn selftest_audio(report: &mut Report) {
@@ -273,7 +317,9 @@ pub fn selftest_audio(report: &mut Report) {
             }
         }
     }
-    report.line(format!("audio effects that build: {ok}; that do not: {bad}"));
+    report.line(format!(
+        "audio effects that build: {ok}; that do not: {bad}"
+    ));
 }
 
 fn a_clip() -> ClipId {
@@ -303,7 +349,13 @@ pub fn compositor(report: &mut Report) {
     let sizes: &[(u32, u32)] = if report.quick {
         &[(480, 270), (960, 540)]
     } else {
-        &[(480, 270), (640, 360), (960, 540), (1280, 720), (1920, 1080)]
+        &[
+            (480, 270),
+            (640, 360),
+            (960, 540),
+            (1280, 720),
+            (1920, 1080),
+        ]
     };
     let budget = if report.quick { 120 } else { 250 };
     for &(w, h) in sizes {
@@ -392,7 +444,11 @@ pub fn effect_speed(report: &mut Report) {
 pub fn transition_speed(report: &mut Report) {
     report.head("speed: transitions on the CPU, per frame");
     let catalogue = Catalogue::builtin();
-    let sizes: &[(u32, u32)] = if report.quick { &[(480, 270)] } else { &[(480, 270), (1280, 720)] };
+    let sizes: &[(u32, u32)] = if report.quick {
+        &[(480, 270)]
+    } else {
+        &[(480, 270), (1280, 720)]
+    };
     for &(w, h) in sizes {
         let from = synth::frame(w, h, 1);
         let to = synth::frame(w, h, 9);
@@ -432,7 +488,11 @@ fn read_all(path: &Path, options: &DecodeOptions) -> Result<(u32, f64, String), 
     };
     let how = format!("{} {how}", decoder.codec_name());
     let mut frames = 0;
-    while decoder.next_frame().map_err(|error| error.to_string())?.is_some() {
+    while decoder
+        .next_frame()
+        .map_err(|error| error.to_string())?
+        .is_some()
+    {
         frames += 1;
     }
     Ok((frames, start.elapsed().as_secs_f64(), how))
@@ -448,9 +508,30 @@ pub fn media(report: &mut Report) {
     let p1080 = report.work.join("a1080.mp4");
     let p1080_fast = report.work.join("a1080_ultrafast.mp4");
     for (label, path, w, h, frames, preset) in [
-        ("encode 1280x720 x264 veryfast", &p720, 1280, 720, frames_720, "veryfast"),
-        ("encode 1920x1080 x264 veryfast", &p1080, 1920, 1080, frames_1080, "veryfast"),
-        ("encode 1920x1080 x264 ultrafast", &p1080_fast, 1920, 1080, frames_1080, "ultrafast"),
+        (
+            "encode 1280x720 x264 veryfast",
+            &p720,
+            1280,
+            720,
+            frames_720,
+            "veryfast",
+        ),
+        (
+            "encode 1920x1080 x264 veryfast",
+            &p1080,
+            1920,
+            1080,
+            frames_1080,
+            "veryfast",
+        ),
+        (
+            "encode 1920x1080 x264 ultrafast",
+            &p1080_fast,
+            1920,
+            1080,
+            frames_1080,
+            "ultrafast",
+        ),
     ] {
         report.step(label, |report| {
             let seconds = synth::video(path, w, h, frames, &encode_options(preset))?;
@@ -468,17 +549,20 @@ pub fn media(report: &mut Report) {
         return;
     }
     let software = DecodeOptions::default().in_software();
-    let cases: [(&str, DecodeOptions, bool); 4] = [
-        ("decode 1080p, software", software.clone(), false),
-        ("decode 1080p, software, deblocking skipped (how scrub copies are made)", software.clone().roughly(), false),
-        ("decode 1080p, hardware if the PC allows", DecodeOptions::default(), true),
-        ("decode 1080p, software again (is the first run slower from cold caches?)", software, false),
-    ];
-    for (label, options, hardware) in cases {
+    let mut software_fps = 0.0;
+    for (label, options) in [
+        ("decode 1080p, software", software.clone()),
+        (
+            "decode 1080p, software, deblocking skipped (how scrub copies are made)",
+            software.clone().roughly(),
+        ),
+    ] {
         report.step(label, |report| {
-            concat_media::set_hardware_decode(hardware);
             let (frames, seconds, how) = read_all(&p1080, &options)?;
             let fps = f64::from(frames) / seconds;
+            if !label.contains("deblocking") {
+                software_fps = fps;
+            }
             report.line(format!("{label}: {fps:.1} fps [{how}]"));
             if label.contains("deblocking") {
                 report.line(format!(
@@ -489,37 +573,74 @@ pub fn media(report: &mut Report) {
             Ok(())
         });
     }
+    // The hardware runs: the app keeps 8-bit H.264 on the CPU unless told,
+    // so tell it, for these only.
+    // SAFETY: the benchmark runs alone in its process, before anything else
+    // reads the environment.
+    unsafe { std::env::set_var("CONCAT_HW_H264", "1") };
     concat_media::set_hardware_decode(true);
-    if !p720.exists() {
-        return;
+    let mut hardware_fps = 0.0;
+    let mut hardware_active = false;
+    report.step("decode 1080p, on the video chip", |report| {
+        let (frames, seconds, how) = read_all(&p1080, &DecodeOptions::default())?;
+        hardware_fps = f64::from(frames) / seconds;
+        hardware_active = how.contains("hardware");
+        report.line(format!(
+            "decode 1080p, on the video chip: {hardware_fps:.1} fps [{how}]"
+        ));
+        Ok(())
+    });
+    let mut seeks = [f64::MAX; 2];
+    if p720.exists() {
+        for (slot, (label, options, chip)) in [
+            ("software", DecodeOptions::default().in_software(), false),
+            ("on the video chip", DecodeOptions::default(), true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            report.step(&format!("seeks in a 720p clip, {label}"), |report| {
+                let _ = chip;
+                let mut decoder =
+                    Decoder::open(&p720, &options).map_err(|error| error.to_string())?;
+                let total = f64::from(frames_720) / 30.0;
+                let mut times = Vec::new();
+                for step in 0..10u32 {
+                    let at = total * (f64::from((step * 7) % 10) + 0.5) / 10.0;
+                    let target = Rational::approximate(at).ok_or("a time")?;
+                    let start = std::time::Instant::now();
+                    decoder.seek(target).map_err(|error| error.to_string())?;
+                    decoder.next_frame().map_err(|error| error.to_string())?;
+                    times.push(start.elapsed().as_secs_f64() * 1000.0);
+                }
+                let avg = times.iter().sum::<f64>() / times.len() as f64;
+                let worst = times.iter().copied().fold(0.0, f64::max);
+                seeks[slot] = avg;
+                report.line(format!(
+                    "seek then one frame, {label}: average {avg:.0} ms, worst {worst:.0} ms (keyframes 250 frames apart)"
+                ));
+                Ok(())
+            });
+        }
     }
-    for (label, options) in [
-        ("software", DecodeOptions::default().in_software()),
-        ("hardware if allowed", DecodeOptions::default()),
-    ] {
-        report.step(&format!("seeks in a 720p clip, {label}"), |report| {
-            concat_media::set_hardware_decode(!label.starts_with("software"));
-            let mut decoder = Decoder::open(&p720, &options).map_err(|error| error.to_string())?;
-            let total = f64::from(frames_720) / 30.0;
-            let mut times = Vec::new();
-            for step in 0..10u32 {
-                let at = total * (f64::from((step * 7) % 10) + 0.5) / 10.0;
-                let target = Rational::approximate(at).ok_or("a time")?;
-                let start = std::time::Instant::now();
-                decoder.seek(target).map_err(|error| error.to_string())?;
-                decoder.next_frame().map_err(|error| error.to_string())?;
-                times.push(start.elapsed().as_secs_f64() * 1000.0);
-            }
-            let avg = times.iter().sum::<f64>() / times.len() as f64;
-            let worst = times.iter().copied().fold(0.0, f64::max);
-            report.line(format!(
-                "seek then one frame, {label}: average {avg:.0} ms, worst {worst:.0} ms (keyframes {} frames apart)",
-                250
-            ));
-            Ok(())
-        });
+    // SAFETY: as above.
+    unsafe { std::env::remove_var("CONCAT_HW_H264") };
+    // The verdict the app reads: the chip only if it really decoded, kept up
+    // with the CPU, and seeks were not much worse.
+    let chip_wins = hardware_active
+        && hardware_fps >= software_fps * 0.9
+        && (seeks[1] == f64::MAX || seeks[0] == f64::MAX || seeks[1] <= seeks[0] * 1.5);
+    report.line(format!(
+        "video chip decoding for 8-bit H.264 is switched {} for this PC (chip {hardware_fps:.0} fps vs CPU {software_fps:.0} fps)",
+        if chip_wins { "ON" } else { "OFF" }
+    ));
+    if let Some(path) = report.hw_choice.clone() {
+        let _ = std::fs::write(&path, if chip_wins { "on" } else { "off" });
+        report.line(format!(
+            "written to {}; the app reads it when it starts",
+            path.display()
+        ));
     }
-    concat_media::set_hardware_decode(true);
 }
 
 fn export_request(path: &Path, clips: Vec<ExportClip>) -> ExportRequest {
@@ -594,10 +715,18 @@ pub fn export(report: &mut Report) {
         ..ExportClip::blank(ClipKind::Transition, 2.0, 1.0, 3)
     };
     let runs: [(&str, Vec<ExportClip>); 3] = [
-        ("plain: two clips", vec![footage(0.0, 0.0, false), footage(2.5, 3.0, false)]),
+        (
+            "plain: two clips",
+            vec![footage(0.0, 0.0, false), footage(2.5, 3.0, false)],
+        ),
         (
             "effects, a PNG title and sound",
-            vec![footage(0.0, 0.0, true), footage(2.5, 3.0, true), title, sound],
+            vec![
+                footage(0.0, 0.0, true),
+                footage(2.5, 3.0, true),
+                title,
+                sound,
+            ],
         ),
         (
             "a transition over the cut",

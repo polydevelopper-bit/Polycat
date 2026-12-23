@@ -29,6 +29,9 @@ pub struct Options {
     pub header: String,
     /// Fewer sizes and shorter timings, for a quick look.
     pub quick: bool,
+    /// Where to write `on` or `off`: whether decoding 8-bit H.264 on the
+    /// video chip beat the CPU here. The app reads it as it starts.
+    pub hw_choice: Option<PathBuf>,
 }
 
 /// The report as it is written: to a file, to the progress callback, and
@@ -39,6 +42,7 @@ pub struct Report {
     progress: Box<dyn FnMut(&str)>,
     pub(crate) quick: bool,
     pub(crate) work: PathBuf,
+    pub(crate) hw_choice: Option<PathBuf>,
 }
 
 impl Report {
@@ -104,6 +108,7 @@ pub fn run(options: &Options, progress: Box<dyn FnMut(&str)>) -> String {
         progress,
         quick: options.quick,
         work: options.work_dir.clone(),
+        hw_choice: options.hw_choice.clone(),
     };
     report.line("Polycat benchmark and self-test");
     report.line(options.header.trim_end());

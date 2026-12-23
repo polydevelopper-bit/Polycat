@@ -7,6 +7,7 @@ fn the_benchmark_runs() {
         report: dir.join("report.txt"),
         header: "test run".into(),
         quick: std::env::var_os("FULL").is_none(),
+        hw_choice: None,
     };
     let report = concat_bench::run(&options, Box::new(|section| eprintln!("# {section}")));
     println!("{report}");

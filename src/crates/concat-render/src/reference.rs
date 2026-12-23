@@ -256,6 +256,12 @@ impl<'a> Placed<'a> {
             stack: layer.stack_uniform(&geometry),
             opacity,
             blend: layer.blend,
+            trivial: layer.blend == Blend::Normal
+                && shading.scale == 1.0
+                && shading.offset == [0.0; 3]
+                && layer.mask.is_none()
+                && !layer.masks.cuts()
+                && layer.transitions.is_empty(),
         };
         let aligned = geometry.is_aligned() && geometry.fits_source() && !flip_h && !flip_v;
         Some(Placed {
@@ -345,6 +351,9 @@ struct Weighing<'a> {
     stack: Option<StackUniform>,
     opacity: f32,
     blend: Blend,
+    /// Nothing but the picture's own alpha and the opacity weighs it: no
+    /// fade, matte, shape or mask, and the normal blend.
+    trivial: bool,
 }
 
 impl Weighing<'_> {
@@ -352,6 +361,27 @@ impl Weighing<'_> {
     /// `0..=255` at `u`, `v` across the picture, blended into `under`.
     #[inline]
     fn blend_into(&self, under: &mut [u8], sample: [f32; 4], u: f32, v: f32) {
+        // The common case, a title or a fade over an opaque picture: the
+        // weights below are all one, so skip asking.
+        if self.trivial && under[3] == 255 {
+            let alpha = (sample[3] / 255.0) * self.opacity;
+            if alpha <= 0.0 {
+                return;
+            }
+            if alpha >= 1.0 {
+                for channel in 0..3 {
+                    under[channel] = sample[channel].round().clamp(0.0, 255.0) as u8;
+                }
+                return;
+            }
+            let levels = &curves().levels;
+            for channel in 0..3 {
+                let over = linear(sample[channel]) * alpha;
+                let ground = levels[usize::from(under[channel])] * (1.0 - alpha);
+                under[channel] = encoded(over + ground);
+            }
+            return;
+        }
         if !self.shading.keeps(u) {
             return;
         }
@@ -403,6 +433,12 @@ struct Curves {
     light: [f32; 1025],
     /// The light at which each level rounds up to the next.
     edges: [f32; 255],
+    /// Every stored level as light, exactly.
+    levels: [f32; 256],
+    /// A level near the one a light encodes to, by the light's square root
+    /// in 4096 steps: `encoded` starts here and steps over the edge or two
+    /// between this and its answer, where it searched all 255 before.
+    guess: [u8; 4096],
 }
 
 fn curves() -> &'static Curves {
@@ -410,6 +446,11 @@ fn curves() -> &'static Curves {
     CURVES.get_or_init(|| Curves {
         light: std::array::from_fn(|step| (step as f32 / 1024.0).powf(2.4)),
         edges: std::array::from_fn(|level| ((level as f32 + 0.5) / 255.0).powf(2.4)),
+        levels: std::array::from_fn(|level| (level as f32 / 255.0).powf(2.4)),
+        guess: std::array::from_fn(|step| {
+            let root = (step as f32 + 0.5) / 4096.0;
+            ((root.powf(2.0 / 2.4) * 255.0).round()).clamp(0.0, 255.0) as u8
+        }),
     })
 }
 
@@ -425,7 +466,19 @@ fn linear(level: f32) -> f32 {
 /// Linear light back to the eight-bit level nearest it, clipped: the GPU's
 /// resolve.
 fn encoded(light: f32) -> u8 {
-    curves().edges.partition_point(|&edge| edge <= light) as u8
+    let tables = curves();
+    let edges = &tables.edges;
+    let light = if light.is_nan() { 0.0 } else { light };
+    let mut level = usize::from(tables.guess[(light.clamp(0.0, 1.0).sqrt() * 4095.0) as usize]);
+    // The same answer as a search over every edge: the first level whose
+    // upper edge is above `light`.
+    while level < 255 && edges[level] <= light {
+        level += 1;
+    }
+    while level > 0 && edges[level - 1] > light {
+        level -= 1;
+    }
+    level as u8
 }
 
 /// One channel of `blend`: `colour` is the layer's straight colour, `under`
@@ -1204,5 +1257,62 @@ mod stand_in_tests {
             let drawn = CpuCompositor.combine(64, 36, 0.0, &from, &to, &pass);
             assert!(drawn.is_some(), "{id} {:?}", pass.xfade);
         }
+    }
+}
+
+#[cfg(test)]
+mod encoding_tests {
+    use super::*;
+
+    #[test]
+    fn the_quick_encoding_is_the_slow_one() {
+        let edges = &curves().edges;
+        for step in 0..=200_000u32 {
+            let light = step as f32 / 200_000.0 * 1.05 - 0.02;
+            let slow = edges.partition_point(|&edge| edge <= light) as u8;
+            assert_eq!(encoded(light), slow, "light {light}");
+        }
+        assert_eq!(encoded(f32::NAN), 0);
+    }
+
+    /// `cargo test --release -p concat-render overlay_speed -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn overlay_speed() {
+        let mut base = Frame::black(1920, 1080);
+        base.fill([90, 120, 200, 255]);
+        let mut top = Frame::black(1920, 1080);
+        top.fill([230, 60, 40, 128]);
+        for (w, h) in [(480, 270), (960, 540)] {
+            let mut plan = FramePlan::empty(w, h);
+            let mut one =
+                PlannedLayer::picture(a_clip_for_speed(), std::sync::Arc::new(base.clone()));
+            one.opacity = 1.0;
+            let mut two =
+                PlannedLayer::picture(a_clip_for_speed(), std::sync::Arc::new(top.clone()));
+            two.opacity = 1.0;
+            plan.layers = vec![one, two];
+            let start = std::time::Instant::now();
+            for _ in 0..30 {
+                std::hint::black_box(CpuCompositor.render(&plan));
+            }
+            println!(
+                "{w}x{h} translucent overlay: {:.2} ms",
+                start.elapsed().as_secs_f64() * 1000.0 / 30.0
+            );
+        }
+    }
+
+    fn a_clip_for_speed() -> concat_core::timeline::ClipId {
+        use concat_core::time::{FrameRate, Rational};
+        use concat_core::timeline::{Clip, MediaRef, Timeline, Track, TrackKind};
+        let mut timeline = Timeline::new(8, 8, FrameRate::THIRTY);
+        let track = timeline.add_track(Track::new("V1", TrackKind::Video));
+        timeline
+            .add_clip(
+                track,
+                Clip::new(MediaRef::new("a.mp4"), Rational::ZERO, Rational::ONE),
+            )
+            .expect("the track exists")
     }
 }

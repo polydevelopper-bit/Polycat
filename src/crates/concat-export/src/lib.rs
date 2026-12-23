@@ -1982,7 +1982,9 @@ fn render_picture(
             // Asked to draw in software where there is no software
             // adapter - a Mac - there is no device at all, and the CPU
             // draws the file, as the previews' last rung does (#994).
-            Err(_) if concat_render::gpu::software_asked() => None,
+            // The legacy build has no GPU to ask for: it draws every export on
+            // the CPU, whether or not software was asked for.
+            Err(_) if concat_render::gpu::software_asked() || cfg!(target_vendor = "win7") => None,
             Err(error) => return Err(error.into()),
         },
     };

@@ -26,7 +26,11 @@ pub fn frame(width: u32, height: u32, n: u32) -> Frame {
             let in_box = x.wrapping_sub(box_x) < w / 5 && y.wrapping_sub(box_y) < h / 5;
             pixels[at] = if in_box { 230 } else { (x * 255 / w) as u8 }.saturating_add(noise);
             pixels[at + 1] = if in_box { 60 } else { (y * 255 / h) as u8 }.saturating_add(noise);
-            pixels[at + 2] = if in_box { 40 } else { ((x + y + n as usize) % 256) as u8 };
+            pixels[at + 2] = if in_box {
+                40
+            } else {
+                ((x + y + n as usize) % 256) as u8
+            };
         }
     }
     Frame::from_rgba(width, height, pixels).expect("sized to the pixels")
@@ -41,7 +45,9 @@ pub fn video(
     options: &EncodeOptions,
 ) -> Result<f64, String> {
     // The pictures first, so the clock times the encoder and not this.
-    let made: Vec<Frame> = (0..frames.min(24)).map(|n| frame(width, height, n)).collect();
+    let made: Vec<Frame> = (0..frames.min(24))
+        .map(|n| frame(width, height, n))
+        .collect();
     let mut encoder = Encoder::create(path, width, height, FrameRate::THIRTY, options)
         .map_err(|error| error.to_string())?;
     let start = std::time::Instant::now();
@@ -59,7 +65,11 @@ fn crc32(data: &[u8]) -> u32 {
     for &byte in data {
         crc ^= u32::from(byte);
         for _ in 0..8 {
-            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xedb8_8320 } else { crc >> 1 };
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xedb8_8320
+            } else {
+                crc >> 1
+            };
         }
     }
     !crc
@@ -83,7 +93,11 @@ pub fn png(path: &Path, size: u32) -> Result<(), String> {
         for x in 0..size {
             let (dx, dy) = (x as i64 - size as i64 / 2, y as i64 - size as i64 / 2);
             let inside = dx * dx + dy * dy < (size as i64 / 3).pow(2);
-            raw.extend_from_slice(if inside { &[0, 200, 0, 255] } else { &[0, 0, 0, 0] });
+            raw.extend_from_slice(if inside {
+                &[0, 200, 0, 255]
+            } else {
+                &[0, 0, 0, 0]
+            });
         }
     }
     let mut z = vec![0x78, 0x01];
@@ -120,8 +134,8 @@ pub fn wav(path: &Path, seconds: u32) -> Result<(), String> {
     let mut data = Vec::with_capacity(samples as usize * 4);
     for n in 0..samples {
         let t = n as f32 / rate as f32;
-        let level = ((t * 440.0 * std::f32::consts::TAU).sin() * (0.4 + 0.2 * (t * 3.0).sin()))
-            * 20_000.0;
+        let level =
+            ((t * 440.0 * std::f32::consts::TAU).sin() * (0.4 + 0.2 * (t * 3.0).sin())) * 20_000.0;
         let value = (level as i16).to_le_bytes();
         data.extend_from_slice(&value);
         data.extend_from_slice(&value);

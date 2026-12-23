@@ -34,6 +34,9 @@ pub fn run_here(report: &Path) {
         report: report.to_path_buf(),
         header,
         quick: false,
+        hw_choice: std::env::current_exe()
+            .ok()
+            .and_then(|program| program.parent().map(|dir| dir.join("hw-h264.txt"))),
     };
     let _ = concat_bench::run(&options, Box::new(|_| {}));
 }

@@ -39,7 +39,7 @@ pub enum MonitorMsg {
     /// A scrub has rested on a picture that was only the nearest one at
     /// hand: the exact frame is wanted now.
     Refine,
-    /// The quality picker: 0 full, 1 half, 2 quarter.
+    /// The quality picker: 0 full, 1 half, 2 quarter, 3 eighth.
     QualityChanged(i32),
     /// A project opened: the monitor starts clean and may complain again.
     Opened,
@@ -243,7 +243,7 @@ impl MonitorPane {
             MonitorMsg::QualityChanged(index) => {
                 if let Some(id) = doc_view::showing(studio.doc()) {
                     self.quality
-                        .insert(id.to_string(), (index.max(0) as usize).min(2));
+                        .insert(id.to_string(), (index.max(0) as usize).min(3));
                 }
                 self.request(studio, Lane::Main);
             }
@@ -346,7 +346,8 @@ impl MonitorPane {
         let scale = match quality {
             0 => 1.0,
             1 => 0.5,
-            _ => 0.25,
+            2 => 0.25,
+            _ => 0.125,
         };
         let side = |px: u32| ((f64::from(px) * scale).round() as u32).max(2) & !1;
         (side(width), side(height))

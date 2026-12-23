@@ -221,11 +221,32 @@ pub fn hardware_wins(device: HwDevice, codec: ffmpeg::codec::Id, format: Pixel) 
     if device == HwDevice::MediaCodec {
         return mediacodec_decoder(codec, format).is_some();
     }
-    // CONCAT_HW_H264=1: try the chip for 8-bit H.264 too, to compare on this machine.
-    if std::env::var_os("CONCAT_HW_H264").is_some() {
-        return true;
+    // CONCAT_HW_H264=1: try the chip for 8-bit H.264 too, to compare on this
+    // machine; =0 keeps it off.
+    if let Some(value) = std::env::var_os("CONCAT_HW_H264") {
+        return value != "0";
+    }
+    // The legacy build runs on machines whose two slow cores are worth
+    // saving for the rest of the app, so 8-bit H.264 goes to the chip unless
+    // the benchmark found it slower here; see `legacy_h264_choice`.
+    if cfg!(target_vendor = "win7") && codec == ffmpeg::codec::Id::H264 && !deep(format) {
+        return legacy_h264_choice();
     }
     codec != ffmpeg::codec::Id::H264 || deep(format)
+}
+
+/// Whether the legacy build decodes 8-bit H.264 on the chip: yes, until a
+/// file called `hw-h264.txt` next to the program says `off`, which the
+/// benchmark writes when it finds the chip no quicker than the CPU.
+pub fn legacy_h264_choice() -> bool {
+    static CHOICE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CHOICE.get_or_init(|| {
+        std::env::current_exe()
+            .ok()
+            .and_then(|program| program.parent().map(|dir| dir.join("hw-h264.txt")))
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .is_none_or(|text| text.trim() != "off")
+    })
 }
 
 /// Whether `format` carries more than eight bits a sample.

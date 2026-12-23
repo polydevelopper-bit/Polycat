@@ -108,9 +108,8 @@ pub fn memory() -> Option<(u64, u64)> {
             rest: [0; 6],
         };
         // SAFETY: `counters` is the struct the call fills, with its size set.
-        let ok = unsafe {
-            K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb)
-        };
+        let ok =
+            unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
         (ok != 0).then_some((counters.working as u64, counters.peak as u64))
     }
     #[cfg(not(windows))]
