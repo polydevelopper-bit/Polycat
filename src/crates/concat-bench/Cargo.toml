@@ -1,0 +1,22 @@
+[package]
+name = "concat-bench"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "The built-in benchmark and self-test: times the engine on made-up footage and checks every effect, transition and codec, for a report to send with a bug."
+
+[dependencies]
+concat-core.workspace = true
+concat-effects.workspace = true
+concat-export.workspace = true
+concat-media.workspace = true
+concat-render.workspace = true
+ffmpeg-the-third = { version = "6", default-features = false, features = [
+    "codec",
+    "format",
+] }
+
+[lints]
+workspace = true

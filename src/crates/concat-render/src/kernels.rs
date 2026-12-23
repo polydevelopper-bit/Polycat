@@ -693,7 +693,7 @@ pub fn draws(package: &str) -> bool {
 
 /// Runs `passes` over `frame` in order; those with no kernel are skipped.
 /// `clip_time` is how long the layer has been on screen, in seconds.
-pub(crate) fn run(frame: &mut Frame, passes: &[ShaderPass], time: f32, clip_time: f32) {
+pub fn run(frame: &mut Frame, passes: &[ShaderPass], time: f32, clip_time: f32) {
     if frame.width() == 0 || frame.height() == 0 {
         return;
     }

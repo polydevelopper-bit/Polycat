@@ -79,6 +79,12 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = writeln!(std::io::stdout(), "whisper runs on {cpu}");
         return Ok(());
     }
+    // The benchmark: no window and no log of its own, only the report it
+    // writes; see `concat::benchmark`.
+    if let Ok(Launch::Benchmark(report)) = &launch {
+        concat::benchmark::run_here(report);
+        return Ok(());
+    }
     // An agent's MCP server: no window, no GPU, and standard output kept
     // for the protocol alone. The engine's log goes to standard error,
     // which the agent's client shows; not to a file, where every agent
@@ -146,6 +152,7 @@ fn main() -> Result<(), slint::PlatformError> {
         | Launch::WhisperCpu
         | Launch::Mcp(_)
         | Launch::ProbeEncoders
+        | Launch::Benchmark(_)
         | Launch::Worker(_) => Ok(()),
     }
 }

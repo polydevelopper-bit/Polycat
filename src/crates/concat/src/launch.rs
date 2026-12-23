@@ -64,6 +64,10 @@ pub enum Launch {
     /// encoder is opened takes this helper down and not the editor (see
     /// `concat_media::encode::apart`).
     ProbeEncoders,
+    /// Run the benchmark and self-test with no window, writing its report to
+    /// the path after it: what Settings > Version's button starts, so the
+    /// timings are the engine's alone.
+    Benchmark(PathBuf),
     /// Run the job named, read from standard input, saying how it goes on
     /// standard output, and exit. Not for a person: the window starts
     /// itself again this way for an export, so that a driver, decoder or
@@ -90,6 +94,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Launch, String>
         Launch::WhisperCpu
     } else if option == PROBE_ENCODERS {
         Launch::ProbeEncoders
+    } else if option == "--benchmark" {
+        let report = args
+            .next()
+            .map(PathBuf::from)
+            .ok_or_else(|| "--benchmark requires a path for the report".to_string())?;
+        Launch::Benchmark(report)
     } else if option == WORKER {
         let job = args
             .next()

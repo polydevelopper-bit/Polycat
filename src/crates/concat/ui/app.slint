@@ -425,6 +425,7 @@ export component App inherits Window {
     callback settings-server-apply();
     callback settings-server-revert();
     callback settings-check-updates();
+    callback settings-run-benchmark();
     callback settings-version-chosen(index: int);
     callback settings-install-version();
     callback settings-install-cancel();
@@ -1045,6 +1046,7 @@ export component App inherits Window {
         server-apply => { root.settings-server-apply(); }
         server-revert => { root.settings-server-revert(); }
         check-updates => { root.settings-check-updates(); }
+        run-benchmark => { root.settings-run-benchmark(); }
         version-chosen(index) => { root.settings-version-chosen(index); }
         install-version => { root.settings-install-version(); }
         install-cancel => { root.settings-install-cancel(); }

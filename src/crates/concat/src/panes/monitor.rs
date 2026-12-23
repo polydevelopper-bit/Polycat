@@ -300,7 +300,13 @@ impl MonitorPane {
                 // followed by the file's own once it rests, as a nearest
                 // picture is. Playback's proxy frames are left as they
                 // are; the paused frame after them reads the file.
-                self.inexact = !exact || (spec.proxy && !spec.moving);
+                // The legacy build takes a proxy's frame as the final one at
+                // Half and Quarter: every proxy frame is a whole picture, and
+                // walking the file's long gaps between keyframes for the
+                // exact one costs seconds of both cores at every stop.
+                let lean =
+                    cfg!(feature = "legacy") && spec.proxy && self.quality_of(studio.doc()) > 0;
+                self.inexact = !exact || (spec.proxy && !spec.moving && !lean);
             }
             Err(error) => {
                 log::warn!(
@@ -402,7 +408,10 @@ impl MonitorPane {
             // Quarter; Full plays the files themselves, or Full would be the
             // proxy blurred up. With scrub copies off in Settings it reads the
             // files at every quality, a proxy left from before included.
-            proxy: studio.prefs.scrub_copies() && (nearest || (moving && quality > 0)),
+            proxy: studio.prefs.scrub_copies()
+                && (nearest
+                    || (moving && quality > 0)
+                    || (cfg!(feature = "legacy") && quality > 0)),
             color_space: concat_export::ColorSpace::of(&frame.color),
             canvas: [
                 frame.canvas.r,

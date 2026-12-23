@@ -31,7 +31,7 @@ pub mod upscale;
 
 pub use compositor::{Compositor, Drawn};
 pub use gpu::{ForgedShader, Rung, ShaderForge, WgpuCompositor};
-pub use kernels::draws as draws_on_cpu;
+pub use kernels::{draws as draws_on_cpu, run as run_effects};
 pub use ladder::{CpuRung, Ladder};
 pub use metrics::ssim;
 pub use plan::{

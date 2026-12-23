@@ -128,6 +128,10 @@ pub enum SettingsMsg {
     },
     /// The Version page asks GitHub for the releases.
     CheckUpdates,
+    /// The Version page's benchmark button.
+    RunBenchmark,
+    /// The benchmark has ended: its report's path, or why there is none.
+    BenchmarkDone(Result<std::path::PathBuf, String>),
     /// The releases, newest first, or why they could not be had.
     UpdatesFetched(Result<Vec<Release>, String>),
     /// A release picked from the Version page's list.
@@ -671,7 +675,30 @@ impl SettingsPane {
             SettingsMsg::CheckUpdates => {
                 // Polycat never checks for updates: it is updated by hand.
                 if let Err(error) = platform::open_link(UPDATES_PAGE) {
-                    studio.notify(&tf("start.couldNotOpenLink", &[&UPDATES_PAGE, &error]), true);
+                    studio.notify(
+                        &tf("start.couldNotOpenLink", &[&UPDATES_PAGE, &error]),
+                        true,
+                    );
+                }
+            }
+            SettingsMsg::RunBenchmark => {
+                if !self.checking {
+                    self.checking = true;
+                    self.update_status = "Running the benchmark: about 5 minutes. Leave the computer alone until this says it is done."
+                        .into();
+                    spawn_long(crate::benchmark::run_in_child, |studio, _, _, result| {
+                        studio.handle(Msg::Settings(SettingsMsg::BenchmarkDone(result)));
+                    });
+                }
+            }
+            SettingsMsg::BenchmarkDone(result) => {
+                self.checking = false;
+                match result {
+                    Ok(path) => {
+                        self.update_status = format!("Done. Send this file: {}", path.display());
+                        let _ = platform::reveal(&path.to_string_lossy());
+                    }
+                    Err(error) => self.update_status = format!("The benchmark failed: {error}"),
                 }
             }
             SettingsMsg::UpdatesFetched(result) => {

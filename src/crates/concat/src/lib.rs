@@ -31,6 +31,7 @@ mod ui {
     slint::include_modules!();
 }
 
+pub mod benchmark;
 mod batch_volume;
 mod chips;
 mod doc_view;
@@ -2687,6 +2688,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     app.on_settings_check_updates(on_window!(|state| {
         state.handle(Msg::Settings(SettingsMsg::CheckUpdates));
+    }));
+    app.on_settings_run_benchmark(on_window!(|state| {
+        state.handle(Msg::Settings(SettingsMsg::RunBenchmark));
     }));
     app.on_settings_version_chosen(on_window!(|state, index: i32| {
         state.handle(Msg::Settings(SettingsMsg::VersionChosen(index)));

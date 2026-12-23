@@ -722,6 +722,7 @@ export component SettingsDialog inherits Sheet {
     callback server-revert();
     /// the Version page: look for the releases, pick one, put it in place
     callback check-updates();
+    callback run-benchmark();
     callback version-chosen(index: int);
     callback install-version();
     callback install-cancel();
@@ -1687,6 +1688,19 @@ export component SettingsDialog inherits Sheet {
                                 label: "GitHub";
                                 clicked => { root.check-updates(); }
                             }
+
+                            Button {
+                                label: "Run benchmark";
+                                enabled: !root.data.checking;
+                                clicked => { root.run-benchmark(); }
+                            }
+                        }
+
+                        Text {
+                            text: root.data.update-status;
+                            color: Theme.fg-muted;
+                            font-size: Theme.fs-prose;
+                            wrap: word-wrap;
                         }
                     }
                 }
