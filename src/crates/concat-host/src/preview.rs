@@ -374,6 +374,7 @@ impl Monitor {
         spec: FrameSpec,
         strict: bool,
     ) -> Result<(Vec<u8>, bool), String> {
+        let started = std::time::Instant::now();
         let plan = self.plan_for(clips, settings, spec);
         let sources = concat_export::preview_sources_of(
             &self.pool,
@@ -382,8 +383,12 @@ impl Monitor {
             spec.proxy,
             spec.nearest,
         )?;
+        let decoded = started.elapsed();
         let exact = sources.exact();
-        sources.pixels(strict).map(|pixels| (pixels, exact))
+        let drawing = std::time::Instant::now();
+        let pixels = sources.pixels(strict)?;
+        tally::note(decoded, drawing.elapsed(), &spec);
+        Ok((pixels, exact))
     }
 
     /// Decode-ahead for the playback stream: hands the scheduler the next
@@ -568,5 +573,90 @@ impl Monitor {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clear();
+    }
+}
+
+/// A running count of the frames the monitor makes, written to the log as
+/// one line every few seconds, so one session on a heavy project says where
+/// its time goes: reading and placing the pictures, or drawing them.
+mod tally {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    use super::FrameSpec;
+
+    struct Tally {
+        first: Instant,
+        last: Instant,
+        frames: u32,
+        decode: Duration,
+        draw: Duration,
+        worst_decode: Duration,
+        worst_draw: Duration,
+        copies: u32,
+        width: u32,
+        height: u32,
+    }
+
+    static TALLY: Mutex<Option<Tally>> = Mutex::new(None);
+
+    fn write(tally: &Tally) {
+        let frames = f64::from(tally.frames);
+        let span = tally.last.duration_since(tally.first).as_secs_f64();
+        let ms = |time: Duration| time.as_secs_f64() * 1000.0;
+        log::info!(
+            target: "monitor",
+            "{} frames at {}x{} over {:.1} s ({:.1} a second): reading {:.0} ms each (worst {:.0}), drawing {:.0} ms each (worst {:.0}), {} from scrub copies",
+            tally.frames,
+            tally.width,
+            tally.height,
+            span,
+            if span > 0.0 { (frames - 1.0).max(1.0) / span } else { 0.0 },
+            ms(tally.decode) / frames,
+            ms(tally.worst_decode),
+            ms(tally.draw) / frames,
+            ms(tally.worst_draw),
+            tally.copies,
+        );
+    }
+
+    pub(super) fn note(decode: Duration, draw: Duration, spec: &FrameSpec) {
+        let now = Instant::now();
+        let mut held = TALLY
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // A pause of a second ends one run of frames and starts the next.
+        if held
+            .as_ref()
+            .is_some_and(|tally| now.duration_since(tally.last) > Duration::from_secs(1))
+        {
+            if let Some(tally) = held.take() {
+                write(&tally);
+            }
+        }
+        let tally = held.get_or_insert(Tally {
+            first: now,
+            last: now,
+            frames: 0,
+            decode: Duration::ZERO,
+            draw: Duration::ZERO,
+            worst_decode: Duration::ZERO,
+            worst_draw: Duration::ZERO,
+            copies: 0,
+            width: spec.width,
+            height: spec.height,
+        });
+        tally.last = now;
+        tally.frames += 1;
+        tally.decode += decode;
+        tally.draw += draw;
+        tally.worst_decode = tally.worst_decode.max(decode);
+        tally.worst_draw = tally.worst_draw.max(draw);
+        tally.copies += u32::from(spec.proxy);
+        if now.duration_since(tally.first) >= Duration::from_secs(4) {
+            if let Some(tally) = held.take() {
+                write(&tally);
+            }
+        }
     }
 }

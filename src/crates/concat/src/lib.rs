@@ -31,8 +31,8 @@ mod ui {
     slint::include_modules!();
 }
 
-pub mod benchmark;
 mod batch_volume;
+pub mod benchmark;
 mod chips;
 mod doc_view;
 mod dock;
@@ -46,6 +46,7 @@ mod keymap;
 mod meters;
 mod motion_tiles;
 mod platform;
+mod ui_watch;
 /// What a backend's hooks say of the window, for safe start: it drew a
 /// frame, or the person used it. On a desktop `DropHandler` says it. See
 /// `start_watch`.
@@ -171,7 +172,9 @@ pub(crate) fn closing(how: &str) {
 pub fn report_startup_failure(error: &slint::PlatformError) {
     let error = error.to_string();
     // "could not start" right after the topic: the smoke scripts look for it.
-    log::error!("start: could not start the window: {error}; Polycat says so in a dialog and quits");
+    log::error!(
+        "start: could not start the window: {error}; Polycat says so in a dialog and quits"
+    );
     platform::report_startup_failure(&error);
 }
 
@@ -3318,6 +3321,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         Shell::with(|_, app| platform::apply_ui_scale(app.window()));
     });
 
+    ui_watch::start();
     let result = app.run();
     drop(reader_sweep);
     if result.is_ok() {

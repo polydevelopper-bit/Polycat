@@ -16,6 +16,12 @@
 //! within a band: a pixel's blend reads only that pixel, so the bands
 //! never meet.
 
+mod fast;
+
+pub use fast::{
+    enabled as quick_draw_enabled, force as force_quick_draw, unforce as unforce_quick_draw,
+};
+
 use std::borrow::Cow;
 
 use concat_core::frame::{BYTES_PER_PIXEL, Depth, Frame, Signal};
@@ -72,6 +78,10 @@ fn stand_in(key: &str) -> Option<&'static str> {
 
 /// [`CpuCompositor::render`], in bands of `rows` rows.
 fn render_in_bands(plan: &FramePlan, rows: usize) -> Frame {
+    render_in_bands_with(plan, rows, fast::enabled())
+}
+
+fn render_in_bands_with(plan: &FramePlan, rows: usize, fast: bool) -> Frame {
     // Geometry, masks, transitions and blending: what a frame is made of
     // besides its effects, which are the GPU's alone and are held to
     // their packages' probes instead.
@@ -97,7 +107,7 @@ fn render_in_bands(plan: &FramePlan, rows: usize) -> Frame {
                 .iter()
                 .take_while(|layer| layer.track < treatment.track)
                 .count();
-        draw_layers(&mut ground, plan, &shallow, drawn..under, rows);
+        draw_layers(&mut ground, plan, &shallow, drawn..under, rows, fast);
         drawn = under;
         let strength = treatment.strength.clamp(0.0, 1.0);
         if strength > 0.0 {
@@ -111,7 +121,14 @@ fn render_in_bands(plan: &FramePlan, rows: usize) -> Frame {
             };
         }
     }
-    draw_layers(&mut ground, plan, &shallow, drawn..plan.layers.len(), rows);
+    draw_layers(
+        &mut ground,
+        plan,
+        &shallow,
+        drawn..plan.layers.len(),
+        rows,
+        fast,
+    );
     ground
 }
 
@@ -121,6 +138,7 @@ fn draw_layers(
     shallow: &[Option<Frame>],
     which: std::ops::Range<usize>,
     rows: usize,
+    fast: bool,
 ) {
     let layers: Vec<Placed<'_>> = plan.layers[which.clone()]
         .iter()
@@ -138,10 +156,10 @@ fn draw_layers(
         let first = bands.next();
         for (index, band) in bands {
             let layers = &layers;
-            scope.spawn(move || draw_band(band, (index * rows) as u32, width, layers));
+            scope.spawn(move || draw_band(band, (index * rows) as u32, width, layers, fast));
         }
         if let Some((_, band)) = first {
-            draw_band(band, 0, width, &layers);
+            draw_band(band, 0, width, &layers, fast);
         }
     });
 }
@@ -282,7 +300,7 @@ impl<'a> Placed<'a> {
 
 /// Draws every layer, in order, into `band`: the rows of a `width` wide
 /// frame from `top` down.
-fn draw_band(band: &mut [u8], top: u32, width: u32, layers: &[Placed<'_>]) {
+fn draw_band(band: &mut [u8], top: u32, width: u32, layers: &[Placed<'_>], fast: bool) {
     let rows = (band.len() / (width as usize * BYTES_PER_PIXEL)) as u32;
     let mut band = Band {
         pixels: band,
@@ -292,7 +310,15 @@ fn draw_band(band: &mut [u8], top: u32, width: u32, layers: &[Placed<'_>]) {
     };
     for layer in layers {
         if layer.aligned && layer.solid {
-            copy_aligned(&mut band, &layer.picture, &layer.geometry, &layer.weigh);
+            copy_aligned(
+                &mut band,
+                &layer.picture,
+                &layer.geometry,
+                &layer.weigh,
+                fast,
+            );
+        } else if fast && fast::draw(&mut band, layer) {
+            // drawn the quick way
         } else if layer.aligned {
             blend_aligned(&mut band, &layer.picture, &layer.geometry, &layer.weigh);
         } else {
@@ -611,7 +637,13 @@ fn overlap(offset: i32, source: u32, destination: u32) -> Option<(u32, u32, u32)
 
 /// An aligned layer nothing weighs: opaque rows are copied whole, which is
 /// every row of ordinary video. A row with any transparency is blended.
-fn copy_aligned(band: &mut Band<'_>, picture: &Frame, geometry: &Geometry, weigh: &Weighing<'_>) {
+fn copy_aligned(
+    band: &mut Band<'_>,
+    picture: &Frame,
+    geometry: &Geometry,
+    weigh: &Weighing<'_>,
+    fast: bool,
+) {
     let (x, y) = geometry.corner();
     let Some((dst_x, src_x, columns)) = overlap(x, picture.width(), band.width) else {
         return;
@@ -636,6 +668,11 @@ fn copy_aligned(band: &mut Band<'_>, picture: &Frame, geometry: &Geometry, weigh
             .chunks_exact(BYTES_PER_PIXEL)
             .zip(target.chunks_exact_mut(BYTES_PER_PIXEL))
         {
+            if fast && weigh.trivial {
+                let rgba = std::array::from_fn(|c| u32::from(src[c]));
+                fast::put(dst, rgba, 256, weigh);
+                continue;
+            }
             let sample = std::array::from_fn(|c| f32::from(src[c]));
             weigh.blend_into(dst, sample, 0.5, 0.5);
         }
@@ -1300,6 +1337,150 @@ mod encoding_tests {
                 "{w}x{h} translucent overlay: {:.2} ms",
                 start.elapsed().as_secs_f64() * 1000.0 / 30.0
             );
+        }
+    }
+
+    fn layer_of(frame: Frame, opacity: f32) -> PlannedLayer {
+        let mut layer = PlannedLayer::picture(a_clip_for_speed(), std::sync::Arc::new(frame));
+        layer.opacity = opacity;
+        layer
+    }
+
+    fn gradient(width: u32, height: u32) -> Frame {
+        let mut frame = Frame::black(width, height);
+        for (i, pixel) in frame.pixels_mut().chunks_exact_mut(4).enumerate() {
+            let (x, y) = (i as u32 % width, i as u32 / width);
+            pixel.copy_from_slice(&[
+                (x * 255 / width) as u8,
+                (y * 255 / height) as u8,
+                ((x + y) % 256) as u8,
+                255,
+            ]);
+        }
+        frame
+    }
+
+    fn drawn(width: u32, height: u32, layers: Vec<PlannedLayer>, fast: bool) -> Frame {
+        let mut plan = FramePlan::empty(width, height);
+        plan.layers = layers;
+        render_in_bands_with(&plan, 5, fast)
+    }
+
+    fn difference(a: &Frame, b: &Frame) -> (f64, u8) {
+        let (mut total, mut worst) = (0u64, 0u8);
+        for (x, y) in a.pixels().iter().zip(b.pixels()) {
+            let d = x.abs_diff(*y);
+            total += u64::from(d);
+            worst = worst.max(d);
+        }
+        (total as f64 / a.pixels().len() as f64, worst)
+    }
+
+    #[test]
+    fn the_quick_path_scales_as_the_exact_one_does() {
+        let source = gradient(192, 108);
+        for (w, h) in [(48, 27), (96, 54), (128, 72), (192, 108)] {
+            let layers = || vec![layer_of(source.clone(), 1.0)];
+            let (mean, worst) =
+                difference(&drawn(w, h, layers(), true), &drawn(w, h, layers(), false));
+            assert!(
+                mean < 1.0 && worst < 12,
+                "{w}x{h}: mean {mean}, worst {worst}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_quick_path_blends_the_stored_levels() {
+        let mut ground = Frame::black(64, 36);
+        ground.fill([200, 0, 0, 255]);
+        let mut over = Frame::black(64, 36);
+        over.fill([0, 0, 200, 128]);
+        let frame = drawn(
+            64,
+            36,
+            vec![layer_of(ground.clone(), 1.0), layer_of(over.clone(), 1.0)],
+            true,
+        );
+        let at = (18 * 64 + 32) * 4;
+        let p = &frame.pixels()[at..at + 4];
+        assert!((i32::from(p[0]) - 100).abs() <= 2, "{p:?}");
+        assert!((i32::from(p[2]) - 100).abs() <= 2, "{p:?}");
+        assert_eq!(p[3], 255);
+        // The same by opacity alone.
+        let mut opaque = Frame::black(64, 36);
+        opaque.fill([0, 0, 200, 255]);
+        let frame = drawn(
+            64,
+            36,
+            vec![layer_of(ground, 1.0), layer_of(opaque, 0.5)],
+            true,
+        );
+        let p = &frame.pixels()[at..at + 4];
+        assert!(
+            (i32::from(p[0]) - 100).abs() <= 2 && (i32::from(p[2]) - 100).abs() <= 2,
+            "{p:?}"
+        );
+    }
+
+    #[test]
+    fn the_quick_path_keeps_to_the_frame_and_the_ground_s_alpha() {
+        let source = gradient(100, 60);
+        let mut plan = FramePlan::empty(50, 30);
+        plan.canvas = [0, 0, 0, 0];
+        let mut moved = layer_of(source.clone(), 0.7);
+        moved.transform.offset_x = 0.4;
+        moved.transform.scale = 0.6;
+        plan.layers = vec![moved];
+        let quick = render_in_bands_with(&plan, 4, true);
+        let exact = render_in_bands_with(&plan, 4, false);
+        let (mean, _) = difference(&quick, &exact);
+        assert!(mean < 6.0, "{mean}");
+        assert_eq!(quick.pixels().len(), exact.pixels().len());
+    }
+
+    /// `cargo test --release -p concat-render quick_speed -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn quick_speed() {
+        let source = std::sync::Arc::new(gradient(1920, 1080));
+        let mut half = gradient(1920, 1080);
+        for pixel in half.pixels_mut().chunks_exact_mut(4) {
+            pixel[3] = 128;
+        }
+        let half = std::sync::Arc::new(half);
+        for (w, h) in [(480, 270), (1280, 720)] {
+            for (name, fast) in [("exact", false), ("quick", true)] {
+                let cases: [(&str, Vec<PlannedLayer>); 3] = [
+                    ("plain 1080p clip", vec![layer_of((*source).clone(), 1.0)]),
+                    (
+                        "50% opacity",
+                        vec![
+                            layer_of((*source).clone(), 1.0),
+                            layer_of((*source).clone(), 0.5),
+                        ],
+                    ),
+                    (
+                        "translucent overlay",
+                        vec![
+                            layer_of((*source).clone(), 1.0),
+                            layer_of((*half).clone(), 1.0),
+                        ],
+                    ),
+                ];
+                for (label, layers) in cases {
+                    let mut plan = FramePlan::empty(w, h);
+                    plan.layers = layers;
+                    let start = std::time::Instant::now();
+                    for _ in 0..10 {
+                        std::hint::black_box(render_in_bands_with(&plan, band_rows(w, h), fast));
+                    }
+                    println!(
+                        "{w}x{h} {label} {name}: {:.2} ms",
+                        start.elapsed().as_secs_f64() * 100.0
+                    );
+                }
+            }
         }
     }
 

@@ -338,7 +338,7 @@ fn layer(frame: &Arc<Frame>) -> PlannedLayer {
 }
 
 pub fn compositor(report: &mut Report) {
-    report.head("speed: the CPU compositor, per frame");
+    report.head("speed: the CPU compositor, per frame (exact = blending in light; quick = the stored levels)");
     let big = Arc::new(synth::frame(1920, 1080, 0));
     let small = Arc::new(synth::frame(640, 360, 0));
     let mut half = synth::frame(1920, 1080, 5);
@@ -386,13 +386,17 @@ pub fn compositor(report: &mut Report) {
                 layers,
                 ..FramePlan::empty(w, h)
             };
-            report.step(&format!("compositor {name} at {w}x{h}"), |report| {
-                let stat = measure(budget, || {
-                    std::hint::black_box(CpuCompositor.render(&plan));
+            for (how, quick) in [("exact", false), ("quick", true)] {
+                concat_render::force_quick_draw(quick);
+                report.step(&format!("compositor {name} at {w}x{h} {how}"), |report| {
+                    let stat = measure(budget, || {
+                        std::hint::black_box(CpuCompositor.render(&plan));
+                    });
+                    report.timing(&format!("{w}x{h} {name} [{how}]"), stat, "frame");
+                    Ok(())
                 });
-                report.timing(&format!("{w}x{h} {name}"), stat, "frame");
-                Ok(())
-            });
+            }
+            concat_render::unforce_quick_draw();
         }
     }
 }
