@@ -304,7 +304,7 @@ component Clip inherits Rectangle {
         // stretch that is too loud is seen without being heard. The path
         // is at unity and the clip's volume scales its height here, so a
         // volume drag moves the picture without a new path from Rust.
-        if root.item.wave != "" && !root.banded: Wave {
+        if root.item.wave != "" && !root.banded && !Theme.lite: Wave {
             x: root.item.wave-from * parent.width;
             y: 0;
             width: root.item.wave-span * parent.width;
@@ -358,7 +358,7 @@ component Clip inherits Rectangle {
             property <length> vis-end: Math.max(0px, Math.min(root.width, -root.x + root.viewport-width));
             property <int> first-tile: Math.max(0, Math.floor(self.vis-start / self.tile-w));
             property <int> total-tiles: Math.max(1, Math.ceil(root.width / self.tile-w));
-            property <int> tiles: self.vis-end <= self.vis-start ? 0
+            property <int> tiles: (Theme.lite || self.vis-end <= self.vis-start) ? 0
                 : Math.max(0, Math.min(Math.min(120, self.total-tiles - self.first-tile),
                     Math.ceil((self.vis-end - self.vis-start) / self.tile-w) + 1));
 
@@ -419,7 +419,7 @@ component Clip inherits Rectangle {
                 background: Theme.line;
             }
 
-            if root.item.wave != "": Wave {
+            if root.item.wave != "" && !Theme.lite: Wave {
                 x: root.item.wave-from * parent.width;
                 y: 1px;
                 width: root.item.wave-span * parent.width;

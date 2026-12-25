@@ -42,6 +42,10 @@ import { Dark } from "dark.slint";
 import { Light } from "light.slint";
 
 export global Theme {
+    /// The legacy build's light timeline: no thumbnail strips and no
+    /// waveforms on the clips, which a weak graphics chip draws all over
+    /// again on every frame of a playback. Set once at start-up (lib.rs).
+    in-out property <bool> lite: false;
     /// Which palette every colour below is read from. Settings > Appearance
     /// picks it (main.rs, `on_settings_theme_changed`), and every binding in
     /// the tree is a property read away from it, so the window retones in a

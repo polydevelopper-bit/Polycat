@@ -529,6 +529,13 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     motion_tiles::install(&app);
     // Windows puts a dialog's OK before its Cancel; macOS and Linux after.
     app.global::<Theme>().set_ok_first(cfg!(windows));
+    // The legacy build keeps its timeline light, unless asked not to.
+    app.global::<Theme>()
+        .set_lite(cfg!(feature = "legacy") && std::env::var_os("POLYCAT_FULL_TIMELINE").is_none());
+    log::info!(
+        target: "build",
+        "profiler 5: monitor frames, window lateness and the light timeline are in this build"
+    );
     // The accent is remembered by name and the names live on the Theme
     // global, so the index is looked up there rather than kept in Rust too.
     // A remembered hex is a colour picked by hand, which is the slot past
