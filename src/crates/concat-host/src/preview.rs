@@ -376,12 +376,17 @@ impl Monitor {
     ) -> Result<(Vec<u8>, bool), String> {
         let started = std::time::Instant::now();
         let plan = self.plan_for(clips, settings, spec);
-        let sources = concat_export::preview_sources_of(
+        // The legacy build keeps time in a playback before it keeps the
+        // picture whole: a layer still waiting for its scrub copy is left
+        // out, and comes back when playback stops.
+        let proxy_only = cfg!(target_vendor = "win7") && spec.proxy && spec.moving;
+        let sources = concat_export::preview_sources_with(
             &self.pool,
             &plan,
             spec.time,
             spec.proxy,
             spec.nearest,
+            proxy_only,
         )?;
         let decoded = started.elapsed();
         let exact = sources.exact();
@@ -605,13 +610,16 @@ mod tally {
         let span = tally.last.duration_since(tally.first).as_secs_f64();
         let ms = |time: Duration| time.as_secs_f64() * 1000.0;
         log::info!(
-            target: "monitor",
-            "{} frames at {}x{} over {:.1} s ({:.1} a second): reading {:.0} ms each (worst {:.0}), drawing {:.0} ms each (worst {:.0}), {} from scrub copies",
+            "monitor: {} frames at {}x{} over {:.1} s ({:.1} a second): reading {:.0} ms each (worst {:.0}), drawing {:.0} ms each (worst {:.0}), {} from scrub copies",
             tally.frames,
             tally.width,
             tally.height,
             span,
-            if span > 0.0 { (frames - 1.0).max(1.0) / span } else { 0.0 },
+            if span > 0.0 {
+                (frames - 1.0).max(1.0) / span
+            } else {
+                0.0
+            },
             ms(tally.decode) / frames,
             ms(tally.worst_decode),
             ms(tally.draw) / frames,

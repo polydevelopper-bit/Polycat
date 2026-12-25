@@ -40,8 +40,7 @@ pub fn start() {
             // one is worth a line.
             if late > 0 {
                 log::info!(
-                    target: "window",
-                    "the window was late {late} times in {ticks} ticks over {:.0} s: {:.0} ms late on average, worst {:.0} ms",
+                    "window: late {late} times in {ticks} ticks over {:.0} s: {:.0} ms late on average, worst {:.0} ms",
                     now.duration_since(window_start.get()).as_secs_f64(),
                     total.as_secs_f64() * 1000.0 / f64::from(late),
                     worst.as_secs_f64() * 1000.0,

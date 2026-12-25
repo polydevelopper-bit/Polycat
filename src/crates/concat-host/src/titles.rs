@@ -968,8 +968,13 @@ impl Titles {
         if todo.len() < 2 {
             return;
         }
+        // One core is left to the rest of the app, so painting every title in
+        // a big project does not take the playback's: a minute of both cores
+        // at the start was what a heavy project's first playback waited on.
         let threads = std::thread::available_parallelism()
             .map_or(1, std::num::NonZero::get)
+            .saturating_sub(1)
+            .max(1)
             .min(todo.len());
         let mut held = self.fonts.lock().unwrap_or_else(|e| e.into_inner());
         let fonts: &Fonts = self.fonts_for(project, &mut held);

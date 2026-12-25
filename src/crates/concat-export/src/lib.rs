@@ -3563,6 +3563,21 @@ pub fn preview_sources_of(
     proxy: bool,
     nearest: bool,
 ) -> Result<PreviewSources, String> {
+    preview_sources_with(pool, plan, seconds, proxy, nearest, false)
+}
+
+/// [`preview_sources_of`], and with `proxy_only` a layer whose file has no
+/// scrub copy yet is left out of the frame instead of being decoded from the
+/// original, which on long-GOP footage costs seconds a frame: for a
+/// playback that has to keep time on a machine that cannot.
+pub fn preview_sources_with(
+    pool: &concat_media::ReaderPool,
+    plan: &PreviewPlan,
+    seconds: f64,
+    proxy: bool,
+    nearest: bool,
+    proxy_only: bool,
+) -> Result<PreviewSources, String> {
     let rate = plan.rate;
     let BuiltTimeline {
         timeline,
@@ -3600,6 +3615,14 @@ pub fn preview_sources_of(
             stills.contains(&layer.clip),
             proxy,
         );
+        if proxy_only
+            && proxy
+            && !stills.contains(&layer.clip)
+            && pool.proxy_of(&request.path).is_none()
+        {
+            exact = false;
+            continue;
+        }
         let found = if nearest {
             pool.frame_nearest(&request).map(|found| {
                 exact &= found.exact;
