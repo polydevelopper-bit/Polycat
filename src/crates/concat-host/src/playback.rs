@@ -1821,7 +1821,13 @@ where
                 let events = Arc::clone(events);
                 let failed = Arc::clone(&failed);
                 let shared = Arc::clone(&unheard);
-                move |error| {
+                move |error: cpal::Error| {
+                    // A glitch in the buffer is heard once and is over: the
+                    // stream plays on, and is not worth rebuilding.
+                    if error.kind() == cpal::ErrorKind::Xrun {
+                        log::debug!("audio stream: {error}");
+                        return;
+                    }
                     // The supervisor rebuilds on this flag; the report says
                     // why the sound hiccuped.
                     report(events.as_ref(), format!("audio stream error: {error}"));

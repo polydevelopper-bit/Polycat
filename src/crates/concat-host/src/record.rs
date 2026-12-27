@@ -530,7 +530,13 @@ where
                     let _ = events.send(Event::Samples(samples));
                 }
             },
-            move |error| {
+            move |error: cpal::Error| {
+                // A glitch in the buffer, not a lost microphone: a slow
+                // machine has one as the take starts, and the take goes on.
+                if error.kind() == cpal::ErrorKind::Xrun {
+                    log::debug!("microphone: {error}");
+                    return;
+                }
                 log::warn!("microphone: {error}");
                 lock(&failed.failed)
                     .get_or_insert_with(|| format!("the microphone failed: {error}"));

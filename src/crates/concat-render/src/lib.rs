@@ -21,6 +21,7 @@
 pub mod compositor;
 pub mod gpu;
 mod kernels;
+mod shaders;
 mod ladder;
 pub mod memory;
 pub mod metrics;

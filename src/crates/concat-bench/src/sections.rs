@@ -177,7 +177,7 @@ const NOT_ENOUGH: &str = "the catalogue has no packages";
 pub fn selftest_effects(report: &mut Report) {
     report.head("self-test: effects and filters");
     let catalogue = Catalogue::builtin();
-    let picture = synth::frame(320, 180, 3);
+    let picture = synth::frame(160, 90, 3);
     let mut not_drawn = Vec::new();
     let (mut ok, mut dead) = (0, 0);
     for package in catalogue.packages() {
@@ -410,12 +410,14 @@ fn baseline(frame: &Frame, budget: u64) -> Stat {
 pub fn effect_speed(report: &mut Report) {
     report.head("speed: effects on the CPU, per frame (the copy of the picture taken off)");
     let catalogue = Catalogue::builtin();
+    // The preview sizes, Eighth and Quarter: the heavier looks take seconds a
+    // frame at full size, and their speed there follows from these.
     let sizes: &[(u32, u32)] = if report.quick {
-        &[(480, 270)]
+        &[(240, 135)]
     } else {
-        &[(480, 270), (1280, 720), (1920, 1080)]
+        &[(240, 135), (480, 270)]
     };
-    let budget = if report.quick { 80 } else { 150 };
+    let budget = if report.quick { 40 } else { 100 };
     for &(w, h) in sizes {
         let picture = synth::frame(w, h, 2);
         let copy = baseline(&picture, 60).avg_ms;

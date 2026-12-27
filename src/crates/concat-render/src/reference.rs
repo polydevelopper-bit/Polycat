@@ -44,11 +44,17 @@ impl Compositor for CpuCompositor {
         &mut self,
         _width: u32,
         _height: u32,
-        _time: f32,
+        time: f32,
         from: &Frame,
         to: &Frame,
         pass: &TransitionPass,
     ) -> Option<Frame> {
+        // A transition that names no plain shape runs its own shader.
+        if pass.xfade.is_none()
+            && let Some(frame) = crate::shaders::run_transition(from, to, pass, time)
+        {
+            return Some(frame);
+        }
         let xfade = pass.xfade.as_deref().or_else(|| stand_in(&pass.key))?;
         crate::transitions::combine(from, to, xfade, pass.progress)
     }
@@ -491,7 +497,7 @@ fn linear(level: f32) -> f32 {
 
 /// Linear light back to the eight-bit level nearest it, clipped: the GPU's
 /// resolve.
-fn encoded(light: f32) -> u8 {
+pub(crate) fn encoded(light: f32) -> u8 {
     let tables = curves();
     let edges = &tables.edges;
     let light = if light.is_nan() { 0.0 } else { light };

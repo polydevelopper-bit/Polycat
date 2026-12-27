@@ -1622,79 +1622,91 @@ export component Lanes inherits Rectangle {
         }
 
         // ── the clips ────────────────────────────────────────────────────
-        for entry in root.clips: Clip {
-            x: root.at(entry.start);
-            // Both from the lane it sits on, so a clip follows its row's
-            // height without a second copy of it to keep in step.
-            y: root.row-y(entry.row) + 4px;
-            width: Math.max(2px, entry.duration * root.px-per-second);
-            height: Math.max(2px, root.tracks[entry.row].height - 10px);
-            visible: self.x + self.width > 0 && self.x < root.width
-                && self.y + self.height > root.ruler-height && self.y < root.height;
+        // Held as one picture and drawn again only when a clip, the zoom or
+        // the scroll changes. Without this every frame of a playback draws
+        // every clip over again - on a weak graphics chip with hundreds of
+        // clips, fifty milliseconds a frame - though only the playhead moved.
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            cache-rendering-hint: true;
 
-            item: entry;
-            px-per-second: root.px-per-second;
-            viewport-width: parent.width;
-            tool: root.tool;
-            edge-grab: root.edge-grab;
-            // Read back through the lane the clip sits on rather than carried
-            // on the clip: locking is a property of the lane, and copying it
-            // onto every clip would be one more thing to keep in step.
-            locked: root.tracks[entry.row].locked;
+            for entry in root.clips: Clip {
+                x: root.at(entry.start);
+                // Both from the lane it sits on, so a clip follows its row's
+                // height without a second copy of it to keep in step.
+                y: root.row-y(entry.row) + 4px;
+                width: Math.max(2px, entry.duration * root.px-per-second);
+                height: Math.max(2px, root.tracks[entry.row].height - 10px);
+                visible: self.x + self.width > 0 && self.x < root.width
+                    && self.y + self.height > root.ruler-height && self.y < root.height;
 
-            // A press is not yet a drag: the edge scroll waits for the
-            // first report of one, which brings the pointer with it. Set
-            // here, with the last drag's pointer still in `pointer-x`, a
-            // click near the lanes' edge scrolled the view and moved the
-            // clip by the last drag's distance.
-            // https://github.com/jub0t/Concat/issues/247
-            pressed(additive, edge) => {
-                root.press-scroll = root.scroll-left;
-                root.drag-seconds = 0;
-                root.drag-pixels = 0;
-                root.clip-dragging = false;
-                root.clip-pressed(entry.id, additive, edge);
-            }
-            split-at(x) => {
-                root.clip-split(entry.id, entry.start + x / root.px-per-second);
-            }
-            volume-dragged(gain) => { root.clip-volume(entry.id, gain); }
-            fade-dragged(out, seconds) => { root.clip-fade(entry.id, out, seconds); }
-            // The clip reports its delta from the press; a view that has
-            // scrolled since then is added, so the clip stays under the
-            // pointer while the edge scrolls it along.
-            dragged(seconds, pixels) => {
-                root.drag-seconds = seconds;
-                root.drag-pixels = pixels;
-                root.clip-dragging = true;
-                root.clip-dragged(seconds + (root.scroll-left - root.press-scroll), pixels);
-            }
-            pointer-at(x) => { root.pointer-x = self.x + x; }
-            released => {
-                root.clip-dragging = false;
-                root.clip-released();
-            }
-            // Click anywhere on the timeline and the playhead goes there,
-            // a clip included: it is selected and the playhead lands on it.
-            // Not where the ruler alone is to move the playhead (see
-            // `click-moves-playhead`): the click selects.
-            clicked(x) => {
-                if (root.click-moves-playhead) {
-                    root.scrubbed(Math.max(0, root.seconds-at(self.x + x)));
+                item: entry;
+                px-per-second: root.px-per-second;
+                viewport-width: parent.width;
+                tool: root.tool;
+                edge-grab: root.edge-grab;
+                // Read back through the lane the clip sits on rather than carried
+                // on the clip: locking is a property of the lane, and copying it
+                // onto every clip would be one more thing to keep in step.
+                locked: root.tracks[entry.row].locked;
+
+                // A press is not yet a drag: the edge scroll waits for the
+                // first report of one, which brings the pointer with it. Set
+                // here, with the last drag's pointer still in `pointer-x`, a
+                // click near the lanes' edge scrolled the view and moved the
+                // clip by the last drag's distance.
+                // https://github.com/jub0t/Concat/issues/247
+                pressed(additive, edge) => {
+                    root.press-scroll = root.scroll-left;
+                    root.drag-seconds = 0;
+                    root.drag-pixels = 0;
+                    root.clip-dragging = false;
+                    root.clip-pressed(entry.id, additive, edge);
                 }
-            }
-            hovered(x) => { root.hover-at(self.x + x); }
-            hover-ended => { root.hover-off(); }
-            context-requested => {
-                // Captured before the round trip: by the time the items come
-                // back the pointer may have moved, and a menu that opens away
-                // from the click reads as a misfire. `asked` goes up first for
-                // the same reason — the call below publishes before it
-                // returns, so the token can arrive inside it.
-                menu.request-x = wheel.mouse-x;
-                menu.request-y = wheel.mouse-y;
-                root.asked = true;
-                root.clip-context(entry.id);
+                split-at(x) => {
+                    root.clip-split(entry.id, entry.start + x / root.px-per-second);
+                }
+                volume-dragged(gain) => { root.clip-volume(entry.id, gain); }
+                fade-dragged(out, seconds) => { root.clip-fade(entry.id, out, seconds); }
+                // The clip reports its delta from the press; a view that has
+                // scrolled since then is added, so the clip stays under the
+                // pointer while the edge scrolls it along.
+                dragged(seconds, pixels) => {
+                    root.drag-seconds = seconds;
+                    root.drag-pixels = pixels;
+                    root.clip-dragging = true;
+                    root.clip-dragged(seconds + (root.scroll-left - root.press-scroll), pixels);
+                }
+                pointer-at(x) => { root.pointer-x = self.x + x; }
+                released => {
+                    root.clip-dragging = false;
+                    root.clip-released();
+                }
+                // Click anywhere on the timeline and the playhead goes there,
+                // a clip included: it is selected and the playhead lands on it.
+                // Not where the ruler alone is to move the playhead (see
+                // `click-moves-playhead`): the click selects.
+                clicked(x) => {
+                    if (root.click-moves-playhead) {
+                        root.scrubbed(Math.max(0, root.seconds-at(self.x + x)));
+                    }
+                }
+                hovered(x) => { root.hover-at(self.x + x); }
+                hover-ended => { root.hover-off(); }
+                context-requested => {
+                    // Captured before the round trip: by the time the items come
+                    // back the pointer may have moved, and a menu that opens away
+                    // from the click reads as a misfire. `asked` goes up first for
+                    // the same reason — the call below publishes before it
+                    // returns, so the token can arrive inside it.
+                    menu.request-x = wheel.mouse-x;
+                    menu.request-y = wheel.mouse-y;
+                    root.asked = true;
+                    root.clip-context(entry.id);
+                }
             }
         }
 

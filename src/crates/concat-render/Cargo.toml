@@ -39,6 +39,8 @@ windows = { version = "0.62", default-features = false, features = [
 objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLDevice"] }
 
 [dev-dependencies]
+# Only the shader translator's test (src/shaders/generate.rs) uses it.
+naga = { version = "30", features = ["wgsl-in"] }
 # The pass test compiles a real package shader through the catalogue's
 # stitching, so what the test runs is what a package would run.
 concat-effects.workspace = true

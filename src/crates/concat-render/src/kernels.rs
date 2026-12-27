@@ -17,7 +17,7 @@ use concat_core::frame::Frame;
 type Rgb = [f32; 3];
 
 const LUMA: Rgb = [0.2126, 0.7152, 0.0722];
-const NODES: usize = 33;
+pub(crate) const NODES: usize = 33;
 
 fn value(pass: &ShaderPass, key: &str) -> f32 {
     pass.values.get(key).copied().unwrap_or(0.0) as f32
@@ -328,7 +328,6 @@ fn is_colour(package: &str) -> bool {
             | "concat.saturation"
             | "concat.warm"
             | "concat.cool"
-            | "concat.noir"
             | "concat.mono"
             | "concat.vintage"
             | "concat.teal-orange"
@@ -346,11 +345,6 @@ fn colour(pass: &ShaderPass, display: Rgb) -> Rgb {
         "concat.contrast" => to_display(linear_contrast(light(), 1.0 + v("amount") / 100.0)),
         "concat.saturation" => saturation(display, slider_saturation(v("amount") / 100.0)),
         "concat.warm" | "concat.cool" => warmth(display, v("temperature")),
-        "concat.noir" => {
-            let g = display[0] * 0.3 + display[1] * 0.3 + display[2] * 0.4;
-            let mid = 1.0 - (((g * (LUMA[0] + LUMA[1] + LUMA[2])) - 0.5).abs() * 2.0).min(1.0);
-            [g - 0.02 * mid, g, g + 0.05 * mid]
-        }
         "concat.mono" => {
             let f = v("colour") / 100.0;
             let (r, b) = (0.3 + 0.35 * f, 0.11 - 0.05 * f);
@@ -407,7 +401,7 @@ fn colour(pass: &ShaderPass, display: Rgb) -> Rgb {
 
 /// A table over display colour, `NODES` a side, red fastest, in 8.8 fixed
 /// point.
-struct Table(Vec<[u16; 3]>);
+pub(crate) struct Table(pub(crate) Vec<[u16; 3]>);
 
 impl Table {
     fn bake(passes: &[&ShaderPass]) -> Table {
@@ -428,7 +422,7 @@ impl Table {
     }
 
     /// Tetrahedral interpolation: four reads a pixel, all integer.
-    fn apply_to(&self, pixels: &mut [u8]) {
+    pub(crate) fn apply_to(&self, pixels: &mut [u8]) {
         // Each level's cell and how far into it, in 256ths.
         let cell: [(u32, u32); 256] = std::array::from_fn(|level| {
             let at = level as u32 * (NODES as u32 - 1) * 256 / 255;
@@ -495,7 +489,7 @@ fn table(passes: &[&ShaderPass]) -> Arc<Table> {
 }
 
 /// Runs `work` over `pixels` in one band of whole rows a core.
-fn in_rows(pixels: &mut [u8], width: usize, work: impl Fn(usize, &mut [u8]) + Sync) {
+pub(crate) fn in_rows(pixels: &mut [u8], width: usize, work: impl Fn(usize, &mut [u8]) + Sync) {
     let stride = width * 4;
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     let rows = (pixels.len() / stride).div_ceil(cores).max(1);
@@ -670,6 +664,12 @@ fn remap(frame: &mut Frame, from: impl Fn(usize, usize, usize) -> (f32, f32) + S
 
 /// Whether the CPU draws `package`.
 pub fn draws(package: &str) -> bool {
+    native(package) || crate::shaders::handles(package)
+}
+
+/// The packages with a kernel written by hand, which is quicker than their
+/// translated shader.
+fn native(package: &str) -> bool {
     is_colour(package)
         || matches!(
             package,
@@ -712,7 +712,6 @@ pub fn run(frame: &mut Frame, passes: &[ShaderPass], time: f32, clip_time: f32) 
             waiting.push(pass);
             // The two looks that also darken their corners end the run.
             let edge = match pass.package.as_str() {
-                "concat.noir" => 0.35,
                 "concat.vintage" => value(pass, "age") / 100.0 * 0.4,
                 _ => continue,
             } * pass.intensity;
@@ -720,7 +719,9 @@ pub fn run(frame: &mut Frame, passes: &[ShaderPass], time: f32, clip_time: f32) 
             vignette(frame, 1.4142, |d| 1.0 - smoothstep(0.35, 1.1, d) * edge);
             continue;
         }
-        if !draws(&pass.package) {
+        if !native(&pass.package) {
+            flush(frame, &mut waiting);
+            crate::shaders::run_effect(frame, pass, time, clip_time);
             continue;
         }
         flush(frame, &mut waiting);
