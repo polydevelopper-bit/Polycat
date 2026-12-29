@@ -214,6 +214,24 @@ pub fn selftest_effects(report: &mut Report) {
             most = most.max(mean_difference(&frame, &picture));
             broken_alpha |= frame.pixels().chunks_exact(4).any(|p| p[3] != 255);
         }
+        let keys = [
+            "concat.luma-key",
+            "concat.chroma-key",
+            "concat.remove-black",
+            "concat.difference-matte",
+        ]
+        .contains(&id.as_str());
+        if keys && broken_alpha {
+            // A key's whole work is the opacity: that is it working.
+            ok += 1;
+            continue;
+        }
+        if ["concat.color-wheels", "concat.curves"].contains(&id.as_str()) {
+            report.line(format!(
+                "{id}: not judged, it is set by dragging, not by a slider"
+            ));
+            continue;
+        }
         if broken_alpha {
             report.line(format!("PROBLEM {id}: it changes the picture's opacity"));
         }
@@ -444,6 +462,132 @@ pub fn effect_speed(report: &mut Report) {
                 Ok(())
             });
         }
+    }
+}
+
+/// The costs this round's changes are about: the heavy looks and shader
+/// transitions at preview size, whole and halved.
+pub fn preview_tricks(report: &mut Report) {
+    report.head("speed: heavy looks and transitions in preview, full size then halved");
+    let catalogue = Catalogue::builtin();
+    let (w, h) = (480, 270);
+    let picture = synth::frame(w, h, 4);
+    let other = synth::frame(w, h, 9);
+    for name in ["soft-light", "film", "vhs", "neon", "dreamy"] {
+        let Some(pass) = catalogue
+            .get(&format!("concat.{name}"))
+            .and_then(|package| package.pass(&BTreeMap::new(), None))
+        else {
+            continue;
+        };
+        for (how, halved) in [("full", false), ("halved", true)] {
+            concat_render::force_quick_draw(halved);
+            report.step(&format!("{name} {how}"), |report| {
+                let stat = measure(150, || {
+                    let mut frame = picture.clone();
+                    concat_render::run_effects(&mut frame, std::slice::from_ref(&pass), 1.0, 0.2);
+                    std::hint::black_box(frame);
+                });
+                report.timing(&format!("{w}x{h} concat.{name} [{how}]"), stat, "frame");
+                Ok(())
+            });
+        }
+    }
+    for name in ["spin", "swirl", "cube", "ripple"] {
+        let Some(pass) =
+            catalogue.transition_pass(&format!("concat.{name}"), &BTreeMap::new(), 0.5)
+        else {
+            continue;
+        };
+        for (how, halved) in [("full", false), ("halved", true)] {
+            concat_render::force_quick_draw(halved);
+            report.step(&format!("{name} {how}"), |report| {
+                let stat = measure(150, || {
+                    std::hint::black_box(CpuCompositor.combine(w, h, 0.0, &picture, &other, &pass));
+                });
+                report.timing(&format!("{w}x{h} concat.{name} [{how}]"), stat, "frame");
+                Ok(())
+            });
+        }
+    }
+    concat_render::unforce_quick_draw();
+}
+
+/// A frame of a busy project: clips and titles stacked, at the preview
+/// sizes, which is what a heavy timeline asks for thirty times a second.
+pub fn busy_frame(report: &mut Report) {
+    report.head("speed: a busy frame, many layers stacked");
+    let clip = Arc::new(synth::frame(640, 360, 1));
+    let mut title = synth::frame(640, 360, 2);
+    for (i, pixel) in title.pixels_mut().chunks_exact_mut(4).enumerate() {
+        pixel[3] = if i % 7 == 0 { 255 } else { 0 };
+    }
+    let title = Arc::new(title);
+    for (w, h) in [(240, 135), (480, 270)] {
+        for count in [1usize, 4, 8, 12] {
+            let layers: Vec<PlannedLayer> = (0..count)
+                .map(|i| {
+                    let mut one = layer(if i % 2 == 1 { &title } else { &clip });
+                    if i % 3 == 2 {
+                        one.transform.scale = 0.6;
+                        one.opacity = 0.8;
+                    }
+                    one
+                })
+                .collect();
+            let plan = FramePlan {
+                layers,
+                ..FramePlan::empty(w, h)
+            };
+            report.step(&format!("{count} layers at {w}x{h}"), |report| {
+                let stat = measure(150, || {
+                    std::hint::black_box(CpuCompositor.render(&plan));
+                });
+                report.timing(&format!("{w}x{h} {count} layers"), stat, "frame");
+                Ok(())
+            });
+        }
+    }
+}
+
+/// Several scrub copies read at once, a frame of each in turn, as a stack of
+/// clips asks during a playback.
+pub fn many_clips(report: &mut Report) {
+    report.head("speed: reading several scrub copies at once");
+    let path = report.work.join("copy360.mp4");
+    report.step("writing a 360p clip", |_| {
+        synth::video(&path, 640, 360, 90, &encode_options("veryfast")).map(|_| ())
+    });
+    if !path.exists() {
+        return;
+    }
+    for count in [1usize, 2, 4, 8] {
+        report.step(&format!("{count} clips at once"), |report| {
+            let options = DecodeOptions::default().in_software();
+            let mut decoders = Vec::new();
+            for _ in 0..count {
+                decoders.push(Decoder::open(&path, &options).map_err(|error| error.to_string())?);
+            }
+            let start = std::time::Instant::now();
+            let mut frames = 0;
+            'all: loop {
+                for decoder in &mut decoders {
+                    if decoder
+                        .next_frame()
+                        .map_err(|error| error.to_string())?
+                        .is_none()
+                    {
+                        break 'all;
+                    }
+                }
+                frames += 1;
+            }
+            let each = start.elapsed().as_secs_f64() * 1000.0 / f64::from(frames.max(1));
+            report.line(format!(
+                "{count} clips at once: {each:.1} ms to read one frame of every one"
+            ));
+            Ok(())
+        });
     }
 }
 

@@ -205,6 +205,72 @@ fn table(entry: Entry, frame: &[u8], params: &[u8], key: &str) -> Arc<Table> {
     made
 }
 
+/// How much smaller a preview works a shader out: by half each way, then
+/// scaled back, on a build drawing the quick way. The uniforms keep the full
+/// size, so blurs and grain stay as wide as they were; only the fineness
+/// halves. An export is never this small, and is never reduced.
+fn preview_shrink(width: u32, height: u32) -> usize {
+    if crate::quick_draw_enabled() && width.max(height) <= 480 && width.min(height) >= 8 {
+        2
+    } else {
+        1
+    }
+}
+
+/// Averages `shrink`-square blocks.
+fn smaller(
+    data: &[[f32; 4]],
+    width: usize,
+    height: usize,
+    shrink: usize,
+) -> (Vec<[f32; 4]>, usize, usize) {
+    let (w, h) = (width.div_ceil(shrink), height.div_ceil(shrink));
+    let mut out = Vec::with_capacity(w * h);
+    for y in 0..h {
+        for x in 0..w {
+            let mut sum = [0.0f32; 4];
+            let mut count = 0.0;
+            for dy in 0..shrink {
+                for dx in 0..shrink {
+                    let (sx, sy) = (x * shrink + dx, y * shrink + dy);
+                    if sx < width && sy < height {
+                        let texel = data[sy * width + sx];
+                        for c in 0..4 {
+                            sum[c] += texel[c];
+                        }
+                        count += 1.0;
+                    }
+                }
+            }
+            out.push(sum.map(|v| v / count));
+        }
+    }
+    (out, w, h)
+}
+
+/// Writes `data`, `w` by `h`, over the whole of `frame`, scaled bilinearly.
+fn store_scaled(frame: &mut Frame, data: &[[f32; 4]], w: usize, h: usize) {
+    let (width, height) = (frame.width() as usize, frame.height() as usize);
+    if (w, h) == (width, height) {
+        for (pixel, value) in frame.pixels_mut().chunks_exact_mut(4).zip(data) {
+            store(pixel, *value);
+        }
+        return;
+    }
+    let picture = Picture {
+        data,
+        width: w,
+        height: h,
+    };
+    for (i, pixel) in frame.pixels_mut().chunks_exact_mut(4).enumerate() {
+        let uv = [
+            ((i % width) as f32 + 0.5) / width as f32,
+            ((i / width) as f32 + 0.5) / height as f32,
+        ];
+        store(pixel, picture.sample(uv));
+    }
+}
+
 /// Runs an effect's passes over `frame`. `false`, with the frame as it was,
 /// when there is no translation of the package.
 pub(crate) fn run_effect(frame: &mut Frame, pass: &ShaderPass, time: f32, clip_time: f32) -> bool {
@@ -229,7 +295,13 @@ pub(crate) fn run_effect(frame: &mut Frame, pass: &ShaderPass, time: f32, clip_t
         });
         return true;
     }
-    let source = linear_picture(frame);
+    let shrink = preview_shrink(width, height);
+    let full = linear_picture(frame);
+    let (source, source_w, source_h) = if shrink > 1 {
+        smaller(&full, width as usize, height as usize, shrink)
+    } else {
+        (full, width as usize, height as usize)
+    };
     let mut drawn: Vec<(Vec<[f32; 4]>, usize, usize)> = Vec::new();
     let result = {
         let context = |drawn: &[(Vec<[f32; 4]>, usize, usize)], run: Entry, w: usize, h: usize| {
@@ -240,8 +312,8 @@ pub(crate) fn run_effect(frame: &mut Frame, pass: &ShaderPass, time: f32, clip_t
             };
             ctx.pictures[0] = Picture {
                 data: &source,
-                width: width as usize,
-                height: height as usize,
+                width: source_w,
+                height: source_h,
             };
             for (slot, (data, w, h)) in drawn.iter().enumerate() {
                 ctx.pictures[2 + slot] = Picture {
@@ -254,14 +326,13 @@ pub(crate) fn run_effect(frame: &mut Frame, pass: &ShaderPass, time: f32, clip_t
         };
         for (stage, &run) in pass.stages.iter().zip(stages) {
             let (w, h) = stage.size(width, height);
-            let picture = context(&drawn, run, w as usize, h as usize);
-            drawn.push((picture, w as usize, h as usize));
+            let (w, h) = ((w as usize).div_ceil(shrink), (h as usize).div_ceil(shrink));
+            let picture = context(&drawn, run, w, h);
+            drawn.push((picture, w, h));
         }
-        context(&drawn, last, width as usize, height as usize)
+        context(&drawn, last, source_w, source_h)
     };
-    for (pixel, value) in frame.pixels_mut().chunks_exact_mut(4).zip(result) {
-        store(pixel, value);
-    }
+    store_scaled(frame, &result, source_w, source_h);
     true
 }
 
@@ -281,7 +352,16 @@ pub(crate) fn run_transition(
     let uniform = uniforms(layout, width, height, [time, 1.0, 0.0, pass.progress]);
     let mut params = pass.params.clone();
     params.resize(params.len().max(ShaderPass::MIN_PARAMS), 0);
-    let (outgoing, incoming) = (linear_picture(from), linear_picture(to));
+    let shrink = preview_shrink(width, height);
+    let prepared = |frame: &Frame| {
+        let full = linear_picture(frame);
+        if shrink > 1 {
+            smaller(&full, width as usize, height as usize, shrink)
+        } else {
+            (full, width as usize, height as usize)
+        }
+    };
+    let ((outgoing, w, h), (incoming, _, _)) = (prepared(from), prepared(to));
     let mut ctx = Ctx {
         pictures: [Picture::NONE; 16],
         frame: &uniform,
@@ -290,15 +370,13 @@ pub(crate) fn run_transition(
     for (slot, data) in [(0, &outgoing), (1, &incoming)] {
         ctx.pictures[slot] = Picture {
             data,
-            width: width as usize,
-            height: height as usize,
+            width: w,
+            height: h,
         };
     }
-    let result = fill(&ctx, *entry, width as usize, height as usize);
+    let result = fill(&ctx, *entry, w, h);
     let mut frame = Frame::black(width, height);
-    for (pixel, value) in frame.pixels_mut().chunks_exact_mut(4).zip(result) {
-        store(pixel, value);
-    }
+    store_scaled(&mut frame, &result, w, h);
     Some(frame)
 }
 
@@ -410,6 +488,30 @@ mod tests {
         }
         assert!(wrong.len() <= 2, "{wrong:?}");
         println!("transitions off at an end: {wrong:?}");
+    }
+
+    #[test]
+    fn a_reduced_preview_looks_like_the_full_one() {
+        let source = picture(160, 90);
+        for name in ["soft-light", "vhs", "neon", "corona"] {
+            let pass = pass_of(&format!("concat.{name}")).expect("a package");
+            let full_size = {
+                let mut frame = source.clone();
+                run_effect(&mut frame, &pass, 1.0, 0.2);
+                frame
+            };
+            let full = linear_picture(&source);
+            let (small, w, h) = smaller(&full, 160, 90, 2);
+            let mut frame = source.clone();
+            store_scaled(&mut frame, &small, w, h);
+            let mut reduced = frame.clone();
+            run_effect(&mut reduced, &pass, 1.0, 0.2);
+            assert!(
+                mean(&full_size, &reduced) < 20.0,
+                "{name}: {}",
+                mean(&full_size, &reduced)
+            );
+        }
     }
 
     /// `cargo test --release -p concat-render shader_speed -- --ignored --nocapture`

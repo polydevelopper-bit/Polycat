@@ -258,12 +258,8 @@ export component TimelineTray inherits Rectangle {
             + (root.recording && k >= 18 ? 60px : 0px)
     }
     /// How many of the 23 are on the bar.
-    out property <int> shown: (fits(1) ? 1 : 0) + (fits(2) ? 1 : 0) + (fits(3) ? 1 : 0)
-        + (fits(4) ? 1 : 0) + (fits(5) ? 1 : 0) + (fits(6) ? 1 : 0) + (fits(7) ? 1 : 0)
-        + (fits(8) ? 1 : 0) + (fits(9) ? 1 : 0) + (fits(10) ? 1 : 0) + (fits(11) ? 1 : 0)
-        + (fits(12) ? 1 : 0) + (fits(13) ? 1 : 0) + (fits(14) ? 1 : 0) + (fits(15) ? 1 : 0)
-        + (fits(16) ? 1 : 0) + (fits(17) ? 1 : 0) + (fits(18) ? 1 : 0) + (fits(19) ? 1 : 0)
-        + (fits(20) ? 1 : 0) + (fits(21) ? 1 : 0) + (fits(22) ? 1 : 0) + (fits(23) ? 1 : 0);
+    // The bar carries the first three; the rest are listed behind More.
+    out property <int> shown: 3;
     out property <length> more-height: root.more-heights[root.shown];
     /// Where the More button is, for the menus a row of it opens.
     property <length> more-x;
@@ -327,293 +323,125 @@ export component TimelineTray inherits Rectangle {
             add-track(bottom) => { root.add-track(bottom); }
         }
 
-        if root.shows(1): Divider { }
-
-        if root.shows(1): TrayButton {
+        // The few verbs a cut is made with, in Camtasia's order; everything
+        // else is behind the button at the row's end.
+        Divider { }
+        TrayButton {
             glyph: Glyph.undo;
             label: I18n.t1("tray.undo", Editor.keys-undo);
-            icon-size: 16px;
+            icon-size: 15px;
             enabled: root.can-undo;
             clicked => { root.undo(); }
         }
-        if root.shows(2): TrayButton {
+        TrayButton {
             glyph: Glyph.redo;
             label: I18n.t1("tray.redo", Editor.keys-redo);
-            icon-size: 16px;
+            icon-size: 15px;
             enabled: root.can-redo;
             clicked => { root.redo(); }
         }
-
-        if root.shows(3): Divider { }
-
-        // One way to cut: at the playhead. The razor that cut where you
-        // clicked is gone - two tools for one edit, and the playhead is
-        // already where you were looking.
-        if root.shows(3): TrayButton {
+        Divider { }
+        TrayButton {
+            glyph: Glyph.cut;
+            label: "Cut";
+            icon-size: 15px;
+            clicked => {
+                Editor.shortcut("copy");
+                root.delete-selected();
+            }
+        }
+        TrayButton {
+            glyph: Glyph.copy;
+            label: "Copy";
+            icon-size: 15px;
+            clicked => { Editor.shortcut("copy"); }
+        }
+        TrayButton {
+            glyph: Glyph.paste;
+            label: "Paste at the playhead";
+            icon-size: 15px;
+            clicked => { Editor.shortcut("paste"); }
+        }
+        TrayButton {
             glyph: Glyph.split;
             label: I18n.t1("tray.splitAtPlayhead", Editor.keys-split);
-            icon-size: 16px;
+            icon-size: 15px;
             clicked => { root.split(); }
         }
-        // And the razor, a tool rather than a verb: on, a click on a clip
-        // cuts it where the pointer is. Its key turns it on and off.
-        // https://github.com/jub0t/Concat/issues/241
-        if root.shows(4): TrayButton {
-            glyph: Glyph.razor;
-            label: I18n.t1("tray.splitTool", Editor.keys-split-tool);
-            icon-size: 16px;
-            checked: root.tool == TimelineTool.split;
+
+        Rectangle { width: 14px; }
+
+        TrayButton {
+            glyph: Glyph.search;
+            label: I18n.t("tray.zoomToFit");
+            icon-size: 14px;
+            clicked => { root.fit(); }
+        }
+        TrayButton {
+            glyph: Glyph.minus;
+            label: I18n.t("common.zoomOut");
+            icon-size: 13px;
             clicked => {
-                root.tool-changed(root.tool == TimelineTool.split
-                    ? TimelineTool.select : TimelineTool.split);
+                zoom-slider.value = Math.max(0, zoom-slider.value - 0.08);
+                root.zoom(1.4);
             }
         }
-        if root.shows(5): TrayButton {
-            glyph: Glyph.merge;
-            // The reason a blocked Merge is blocked rides on the button rather
-            // than being spelled out beside it. This tree has no tooltip yet,
-            // so `label` — the accessible name, and where a tooltip will read
-            // from — is the honest place to park it. A permanent caption in
-            // the tray would answer a question nobody had asked yet.
-            label: root.merge-blocked-because == "" ? root.merge-label
-                : root.merge-blocked-because;
-            enabled: root.merge-blocked-because == "";
-            icon-size: 16px;
-            clicked => { root.merge(); }
-        }
+        zoom-slider := Rectangle {
+            width: 96px;
+            // Where the knob sits. It moves with the zoom asked for here; the
+            // pane keeps the zoom itself.
+            property <float> value: 0.5;
 
-        if root.shows(6): Divider { }
-
-        // The three deletes, a group of their own between rules. Delete
-        // left and Delete right: the clip under the playhead loses what is
-        // left, or right, of it - the same action as their keys (Q and W
-        // unless rebound), so a button and its key cannot disagree
-        // (https://github.com/jub0t/Concat/issues/400). Then the selection,
-        // whole.
-        if root.shows(6): TrayButton {
-            glyph: Glyph.delete-left;
-            label: I18n.t("shortcuts.deleteLeft") + (Editor.keys-delete-left == "" ? ""
-                : " (" + Editor.keys-delete-left + ")");
-            icon-size: 16px;
-            clicked => { Editor.shortcut("delete-left"); }
-        }
-        if root.shows(7): TrayButton {
-            glyph: Glyph.delete-right;
-            label: I18n.t("shortcuts.deleteRight") + (Editor.keys-delete-right == "" ? ""
-                : " (" + Editor.keys-delete-right + ")");
-            icon-size: 16px;
-            clicked => { Editor.shortcut("delete-right"); }
-        }
-        if root.shows(8): TrayButton {
-            glyph: Glyph.trash;
-            label: I18n.t("tray.deleteSelected");
-            danger: true;
-            icon-size: 16px;
-            enabled: root.selected-count > 0 || root.transition-selected;
-            clicked => { root.delete-selected(); }
-        }
-
-        // The count of a multiple selection, in the accent so it reads as a
-        // fact about the selection rather than another control.
-        if root.selected-count > 1 && root.shows(8): Text {
-            width: 16px;
-            text: "\{root.selected-count}";
-            color: Theme.accent;
-            font-size: Theme.fs-sm;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-
-        if root.shows(9): Divider { }
-
-        // Freeze, mirror and rotate behind one mark: three verbs about the
-        // selected clip's picture, and a tray has no room for three more
-        // buttons. The mark and the chevron both open the menu, set flush
-        // like the preview axis pair so they read as one control.
-        if root.shows(9): verbs := HorizontalLayout {
-            spacing: 0;
-
-            TrayButton {
-                glyph: Glyph.mirror-rotate;
-                label: I18n.t("tray.freezeMirrorRotateSelected");
-                icon-size: 16px;
-                enabled: root.selected-count > 0;
-                clicked => { root.transform-menu-requested(verbs.x); }
+            Rectangle {
+                x: 0;
+                y: (parent.height - self.height) / 2;
+                width: parent.width;
+                height: 3px;
+                border-radius: 1.5px;
+                background: Theme.line-strong;
             }
-            TrayButton {
-                width: 16px;
-                glyph: Glyph.chevron-down;
-                label: I18n.t("tray.freezeMirrorRotateSelected");
-                icon-size: 11px;
-                enabled: root.selected-count > 0;
-                clicked => { root.transform-menu-requested(verbs.x); }
+            Rectangle {
+                x: zoom-slider.value * (parent.width - self.width);
+                y: (parent.height - self.height) / 2;
+                width: 11px;
+                height: 11px;
+                border-radius: 5.5px;
+                background: Theme.fg;
+            }
+            drag := TouchArea {
+                property <float> last;
+                mouse-cursor: pointer;
+                function to(x: length) {
+                    self.last = zoom-slider.value;
+                    zoom-slider.value = Math.clamp((x - 5.5px) / (zoom-slider.width - 11px), 0, 1);
+                    // The whole run of the slider is a zoom of about 800 to 1.
+                    root.zoom(Math.pow(800, self.last - zoom-slider.value));
+                }
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                        self.to(self.mouse-x);
+                    }
+                }
+                moved => {
+                    if (self.pressed) {
+                        self.to(self.mouse-x);
+                    }
+                }
             }
         }
-
-        if root.shows(10): Divider { }
-
-        if root.shows(10): TrayButton {
-            glyph: Glyph.hand;
-            label: I18n.t1("tray.panTool", Editor.keys-pan);
-            icon-size: 16px;
-            checked: root.pan-mode;
-            clicked => { root.pan-changed(!root.pan-mode); }
-        }
-        // Beside the hand: while an edge is dragged the playhead rides it,
-        // so the monitor shows the frame the cut lands on.
-        if root.shows(11): TrayButton {
-            glyph: Glyph.trim-follow;
-            label: I18n.t("tray.playerFollowsResizePlayhead");
-            icon-size: 16px;
-            checked: root.trim-follow;
-            clicked => { root.trim-follow-changed(!root.trim-follow); }
-        }
-
-        if root.shows(12): Divider { }
-
-        if root.shows(12): TrayButton {
-            glyph: Glyph.magnet;
-            label: I18n.t("common.snapToEdges");
-            icon-size: 16px;
-            checked: root.snap;
-            clicked => { root.snap-changed(!root.snap); }
-        }
-        // The playhead's own snap, beside the clips': on, a scrub moves in
-        // steps, landing on a cut, a beat or a key when it comes within a
-        // few pixels of one and on the nearest step Settings chose (a
-        // frame by default) anywhere else; off, the playhead moves
-        // smoothly, exactly where the hand puts it, while the clips still
-        // snap. Two switches because the two are wanted apart.
-        if root.shows(13): TrayButton {
-            glyph: Glyph.snap-playhead;
-            label: I18n.t("tray.snapPlayhead");
-            icon-size: 16px;
-            checked: root.playhead-snap;
-            clicked => { root.playhead-snap-changed(!root.playhead-snap); }
-        }
-        // The magnetic timeline, beside the snap it is so often mistaken
-        // for: snap is where a drag lands, magnetic is that a delete or a
-        // trim leaves no hole. https://github.com/jub0t/Concat/issues/106
-        if root.shows(14): TrayButton {
-            glyph: Glyph.fold;
-            label: I18n.t("tray.magneticTimelineDeletingTrimming");
-            icon-size: 16px;
-            checked: root.magnetic;
-            clicked => { root.magnetic-changed(!root.magnetic); }
-        }
-        // Linkage, beside the magnetic timeline it keeps in step: when the
-        // main lane closes up or opens, the captions, titles, overlays and
-        // sounds placed against it move with it.
-        if root.shows(15): TrayButton {
-            glyph: Glyph.link;
-            label: I18n.t("tray.linkage");
-            icon-size: 16px;
-            checked: root.linkage;
-            clicked => { root.linkage-changed(!root.linkage); }
-        }
-
-        if root.shows(16): Divider { }
-
-        if root.shows(16): TrayButton {
-            glyph: Glyph.text-mark;
-            label: I18n.t("tray.generateCaptions");
-            icon-size: 16px;
-            // On while the panel is up; a second press puts it away.
-            checked: Editor.captions-open;
-            clicked => { root.captions(); }
-        }
-        if root.shows(17): TrayButton {
-            glyph: Glyph.volume;
-            label: I18n.t("tray.textToSpeech");
-            icon-size: 16px;
-            checked: Editor.speech-open;
-            clicked => { root.speak(); }
-        }
-        // A voiceover: the picture rolls from the playhead and the words go
-        // onto a lane under it. The same button stops the take.
-        if root.shows(18): TrayButton {
-            glyph: root.recording ? Glyph.stop : Glyph.mic;
-            label: root.recording ? I18n.t("tray.stopRecording") : I18n.t("tray.recordVoiceover");
-            icon-size: 16px;
-            idle: root.recording ? Theme.danger : Theme.fg;
-            checked: Editor.voiceover-open && !root.recording;
-            clicked => { root.record-voiceover(); }
-        }
-        if root.recording && root.shows(18): LevelMeter {
-            width: 56px;
-            horizontal-stretch: 0;
-            value: root.record-level;
+        TrayButton {
+            glyph: Glyph.plus;
+            label: I18n.t("common.zoomIn");
+            icon-size: 13px;
+            clicked => {
+                zoom-slider.value = Math.min(1, zoom-slider.value + 0.08);
+                root.zoom(1 / 1.4);
+            }
         }
 
         Rectangle { horizontal-stretch: 1; }
 
-        // The preview axis: the monitor shows the frame under the pointer
-        // as it crosses the lanes, the playhead staying put. The chevron
-        // beside it chooses whether the sound under the pointer plays too.
-        // Where the timecode readout was: the monitor already reads the
-        // playhead, and a second copy here was one more place to glance
-        // between.
-        // One control in two halves, set flush: the mark toggles, the
-        // chevron beside it opens the menu, and no air between them so
-        // they read as a split button and not as two neighbours.
-        if root.shows(19): axis := HorizontalLayout {
-            spacing: 0;
-
-            TrayButton {
-                glyph: Glyph.axis;
-                label: root.preview-axis
-                    ? I18n.t1("tray.turnOffPreviewAxis", Editor.keys-preview-axis)
-                    : I18n.t1("tray.turnOnPreviewAxis", Editor.keys-preview-axis);
-                icon-size: 16px;
-                checked: root.preview-axis;
-                clicked => { root.preview-axis-changed(!root.preview-axis); }
-            }
-            TrayButton {
-                width: 16px;
-                glyph: Glyph.chevron-down;
-                label: I18n.t("tray.previewAxisOptions");
-                icon-size: 11px;
-                clicked => { root.axis-menu-requested(axis.x); }
-            }
-        }
-
-        if root.shows(20): Divider { }
-
-        if root.shows(20): TrayButton {
-            glyph: Glyph.fit;
-            label: I18n.t("tray.zoomToFit");
-            icon-size: 15px;
-            clicked => { root.fit(); }
-        }
-        if root.shows(21): TrayButton {
-            glyph: Glyph.minus;
-            label: I18n.t("common.zoomOut");
-            icon-size: 14px;
-            // Above 1 is out: the factor multiplies seconds-per-pixel, so a
-            // bigger number is more seconds in the same pixel.
-            clicked => { root.zoom(1.4); }
-        }
-        if root.shows(22): TrayButton {
-            glyph: Glyph.plus;
-            label: I18n.t("common.zoomIn");
-            icon-size: 14px;
-            clicked => { root.zoom(1 / 1.4); }
-        }
-
-        if root.shows(23): Divider { }
-
-        // The VU meters, shown or put away. Last on the row, so it sits
-        // over the column it switches.
-        if root.shows(23): TrayButton {
-            glyph: Glyph.meter;
-            label: root.meters-shown ? I18n.t("tray.hideMeters") : I18n.t("tray.showMeters");
-            icon-size: 16px;
-            checked: root.meters-shown;
-            clicked => { root.meters-shown-changed(!root.meters-shown); }
-        }
-
-        // What did not fit, behind one button at the row's end.
-        if root.shown < 23: TrayButton {
+        TrayButton {
             glyph: Glyph.more;
             label: I18n.t("trackHeader.more");
             icon-size: 16px;

@@ -61,6 +61,14 @@ export global Fmt {
             + ":" + Fmt.pad2(Math.mod(Fmt.total-frames(seconds, rate), Math.round(rate)));
     }
 
+    // H:MM:SS;FF, the ruler's spelling.
+    public pure function ruler-timecode(seconds: float, rate: float) -> string {
+        return "\{Math.floor(Fmt.total-frames(seconds, rate) / Math.round(rate) / 3600)}"
+            + ":" + Fmt.pad2(Math.mod(Math.floor(Fmt.total-frames(seconds, rate) / Math.round(rate) / 60), 60))
+            + ":" + Fmt.pad2(Math.mod(Math.floor(Fmt.total-frames(seconds, rate) / Math.round(rate)), 60))
+            + ";" + Fmt.pad2(Math.mod(Fmt.total-frames(seconds, rate), Math.round(rate)));
+    }
+
     pure function total-frames(seconds: float, rate: float) -> int {
         return Math.floor(Math.max(0, seconds) * rate);
     }

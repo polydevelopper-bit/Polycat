@@ -120,6 +120,9 @@ pub fn run(options: &Options, progress: Box<dyn FnMut(&str)>) -> String {
     sections::compositor(&mut report);
     sections::effect_speed(&mut report);
     sections::transition_speed(&mut report);
+    sections::preview_tricks(&mut report);
+    sections::busy_frame(&mut report);
+    sections::many_clips(&mut report);
     sections::media(&mut report);
     sections::export(&mut report);
     sections::disk(&mut report);

@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// to `report`, a line at a time, and returns.
 pub fn run_here(report: &Path) {
     let header = format!(
-        "Polycat {} · {} {}{} · {}\nsystem: {}\nwindow drawing: {}",
+        "Polycat {} · {} {}{} · {} · commit {}\nsystem: {}\nwindow drawing: {}",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH,
@@ -26,6 +26,7 @@ pub fn run_here(report: &Path) {
         } else {
             "optimised"
         },
+        option_env!("GITHUB_SHA").map_or("unknown", |sha| &sha[..sha.len().min(12)]),
         crate::sysinfo::os_description(),
         std::env::var("CONCAT_GPU").unwrap_or_else(|_| "not forced".into()),
     );
