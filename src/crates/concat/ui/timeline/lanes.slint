@@ -361,7 +361,9 @@ component Clip inherits Rectangle {
             // One picture at the clip's start, as a thumbnail; a strip of
             // them on every clip is busy to read and slow to draw.
             // Scrolled into a long clip, it sits at the left edge of the view.
-            property <int> tiles: (self.vis-end <= self.vis-start) ? 0 : 1;
+            property <int> tiles: self.vis-end <= self.vis-start ? 0
+                : Math.max(0, Math.min(Math.min(120, self.total-tiles - self.first-tile),
+                    Math.ceil((self.vis-end - self.vis-start) / self.tile-w) + 1));
 
             /// The fraction of the clip under the middle of tile `i`'s
             /// visible part.
@@ -409,7 +411,7 @@ component Clip inherits Rectangle {
             y: root.frames-h;
             width: parent.width;
             height: root.band-h;
-            background: Theme.kind-video-well.with-alpha(0.55);
+            background: #00000030;
             clip: true;
 
             Rectangle {
@@ -716,7 +718,7 @@ component Clip inherits Rectangle {
         // White, not the accent: the accent is the selection's, and a
         // line in it on every sound read as every sound being selected.
         background: Colors.white;
-        opacity: (root.volume-hover || root.volume-live) ? 1.0 : 0.7;
+        opacity: (root.volume-hover || root.volume-live) ? 1.0 : root.item.selected ? 0.7 : 0.0;
     }
 
     if root.sounded && root.sound-h >= 12px && !root.locked: volume-grab := TouchArea {
@@ -1640,9 +1642,15 @@ export component Lanes inherits Rectangle {
                 x: root.at(entry.start);
                 // Both from the lane it sits on, so a clip follows its row's
                 // height without a second copy of it to keep in step.
-                y: root.row-y(entry.row) + 4px;
+                // A transition has a lane of its own, over the clips it
+                // joins; drawn on the lane under it, it sits on their cut.
+                property <int> drawn-row: entry.kind == ClipKind.transition && entry.row + 1 < root.tracks.length
+                    ? entry.row + 1 : entry.row;
+                y: root.row-y(self.drawn-row) + 4px;
+                z: entry.kind == ClipKind.transition ? 1 : 0;
+                opacity: entry.kind == ClipKind.transition ? 0.8 : 1;
                 width: Math.max(2px, entry.duration * root.px-per-second);
-                height: Math.max(2px, root.tracks[entry.row].height - 10px);
+                height: Math.max(2px, root.tracks[self.drawn-row].height - 10px);
                 visible: self.x + self.width > 0 && self.x < root.width
                     && self.y + self.height > root.ruler-height && self.y < root.height;
 

@@ -62,7 +62,8 @@ component SizeMenu inherits Rectangle {
         glyph: Glyph.rows;
         label: I18n.t("trackHeader.rowHeight");
         icon-size: 12px;
-        idle: Theme.fg;
+        // Faint: eye and lock are the lane's everyday switches.
+        idle: Theme.fg-muted.with-alpha(0.3);
         // Lit only when the lane has been sized by hand: auto is the resting
         // state, and a button lit on every row would say nothing.
         checked: root.current != TrackSize.auto;
@@ -146,7 +147,7 @@ component MoreMenu inherits Rectangle {
         glyph: Glyph.more;
         label: I18n.t("trackHeader.more");
         icon-size: 14px;
-        idle: Theme.fg;
+        idle: Theme.fg-muted.with-alpha(0.3);
         clicked => { list.show(); }
     }
 
@@ -301,7 +302,7 @@ component Header inherits Rectangle {
                     glyph: root.track.muted ? Glyph.volume-off : Glyph.volume;
                     label: root.track.muted ? I18n.t("trackHeader.unmuteLane") : I18n.t("trackHeader.muteLane");
                     icon-size: 12px;
-                    idle: Theme.fg;
+                    idle: root.track.muted ? Theme.fg : Theme.fg-muted.with-alpha(0.3);
                     checked: root.track.muted;
                     clicked => {
                         root.flag-changed(root.track.visible, !root.track.muted,

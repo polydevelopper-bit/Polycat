@@ -123,7 +123,9 @@ pub fn run(options: &Options, progress: Box<dyn FnMut(&str)>) -> String {
     sections::preview_tricks(&mut report);
     sections::busy_frame(&mut report);
     sections::many_clips(&mut report);
+    sections::preview_pipeline(&mut report);
     sections::media(&mut report);
+    sections::thumbnails(&mut report);
     sections::export(&mut report);
     sections::disk(&mut report);
     report.head("end");

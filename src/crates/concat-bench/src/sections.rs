@@ -591,6 +591,112 @@ pub fn many_clips(report: &mut Report) {
     }
 }
 
+/// The whole path of a preview frame, as a playback asks for it: read the
+/// scrub copy, composite it, with a title, an effect or a transition. The
+/// figure to hold against the 33 ms a 30 fps playback allows.
+pub fn preview_pipeline(report: &mut Report) {
+    report.head("speed: the whole preview path, per frame");
+    let path = report.work.join("copy360.mp4");
+    if !path.exists() {
+        report.line("skipped: no 360p clip");
+        return;
+    }
+    let catalogue = Catalogue::builtin();
+    let pass = |name: &str| {
+        catalogue
+            .get(&format!("concat.{name}"))
+            .and_then(|package| package.pass(&BTreeMap::new(), None))
+    };
+    let swirl = catalogue.transition_pass("concat.swirl", &BTreeMap::new(), 0.5);
+    let mut title = synth::frame(640, 360, 2);
+    for (i, pixel) in title.pixels_mut().chunks_exact_mut(4).enumerate() {
+        pixel[3] = if i % 7 == 0 { 255 } else { 0 };
+    }
+    let title = Arc::new(title);
+    for (w, h) in [(240, 135), (480, 270)] {
+        for (label, effect, titled, transition) in [
+            ("clip", None, false, false),
+            ("clip and title", None, true, false),
+            ("clip, title, vignette", Some("vignette"), true, false),
+            ("clip, title, soft-light", Some("soft-light"), true, false),
+            ("two clips in a swirl", None, false, true),
+        ] {
+            report.step(&format!("{label} at {w}x{h}"), |report| {
+                let options = DecodeOptions::default().in_software();
+                let mut decoder =
+                    Decoder::open(&path, &options).map_err(|error| error.to_string())?;
+                let effect = effect.and_then(pass);
+                let mut frames = 0u32;
+                let start = std::time::Instant::now();
+                while frames < 60 {
+                    let Some(picture) = decoder.next_frame().map_err(|error| error.to_string())?
+                    else {
+                        break;
+                    };
+                    let picture = Arc::new(picture);
+                    let mut video = layer(&picture);
+                    if let Some(effect) = &effect {
+                        video.effects = vec![effect.clone()];
+                    }
+                    let mut layers = vec![video];
+                    if titled {
+                        layers.push(layer(&title));
+                    }
+                    let plan = FramePlan {
+                        layers,
+                        ..FramePlan::empty(w, h)
+                    };
+                    let drawn = CpuCompositor.render(&plan);
+                    if transition && let Some(swirl) = &swirl {
+                        std::hint::black_box(
+                            CpuCompositor.combine(w, h, 0.0, &drawn, &drawn, swirl),
+                        );
+                    }
+                    std::hint::black_box(drawn);
+                    frames += 1;
+                }
+                let each = start.elapsed().as_secs_f64() * 1000.0 / f64::from(frames.max(1));
+                report.line(format!(
+                    "{w}x{h} {label}: {each:.1} ms a frame ({:.0} fps)",
+                    1000.0 / each.max(0.001)
+                ));
+                Ok(())
+            });
+        }
+    }
+}
+
+/// A clip's row of thumbnails: a seek and a frame for each, on long-GOP
+/// footage and on a scrub copy.
+pub fn thumbnails(report: &mut Report) {
+    report.head("speed: making a clip's thumbnail strip (20 pictures)");
+    for (label, name, seconds) in [
+        ("original 720p, keyframes far apart", "a720.mp4", 10.0),
+        ("360p scrub copy", "copy360.mp4", 3.0),
+    ] {
+        let path = report.work.join(name);
+        if !path.exists() {
+            continue;
+        }
+        report.step(label, |report| {
+            let options = DecodeOptions::default().in_software();
+            let start = std::time::Instant::now();
+            let mut decoder = Decoder::open(&path, &options).map_err(|error| error.to_string())?;
+            for i in 0..20u32 {
+                let at = seconds * (f64::from(i) + 0.5) / 20.0;
+                let target = Rational::approximate(at).ok_or("a time")?;
+                decoder.seek(target).map_err(|error| error.to_string())?;
+                decoder.next_frame().map_err(|error| error.to_string())?;
+            }
+            report.line(format!(
+                "20 thumbnails from the {label}: {:.1} s",
+                start.elapsed().as_secs_f64()
+            ));
+            Ok(())
+        });
+    }
+}
+
 pub fn transition_speed(report: &mut Report) {
     report.head("speed: transitions on the CPU, per frame");
     let catalogue = Catalogue::builtin();

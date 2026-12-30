@@ -372,9 +372,10 @@ export component TimelineTray inherits Rectangle {
         Rectangle { width: 14px; }
 
         TrayButton {
-            glyph: Glyph.search;
+            text: "Fit";
+            wide: true;
+            text-weight: 600;
             label: I18n.t("tray.zoomToFit");
-            icon-size: 14px;
             clicked => { root.fit(); }
         }
         TrayButton {
@@ -437,6 +438,14 @@ export component TimelineTray inherits Rectangle {
                 zoom-slider.value = Math.min(1, zoom-slider.value + 0.08);
                 root.zoom(1 / 1.4);
             }
+        }
+        Divider { }
+        TrayButton {
+            text: "Snap";
+            wide: true;
+            checked: root.snap;
+            label: "Clips and the playhead catch on edges";
+            clicked => { root.snap-changed(!root.snap); }
         }
 
         Rectangle { horizontal-stretch: 1; }

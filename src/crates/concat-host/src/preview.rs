@@ -376,17 +376,12 @@ impl Monitor {
     ) -> Result<(Vec<u8>, bool), String> {
         let started = std::time::Instant::now();
         let plan = self.plan_for(clips, settings, spec);
-        // The legacy build keeps time in a playback before it keeps the
-        // picture whole: a layer still waiting for its scrub copy is left
-        // out, and comes back when playback stops.
-        let proxy_only = cfg!(target_vendor = "win7") && spec.proxy && spec.moving;
-        let sources = concat_export::preview_sources_with(
+        let sources = concat_export::preview_sources_of(
             &self.pool,
             &plan,
             spec.time,
             spec.proxy,
             spec.nearest,
-            proxy_only,
         )?;
         let decoded = started.elapsed();
         let exact = sources.exact();
