@@ -369,7 +369,9 @@ export component TimelineTray inherits Rectangle {
             clicked => { root.split(); }
         }
 
-        Rectangle { width: 14px; }
+        // The view controls sit at the far end, beside More: the edit
+        // tools keep the left, so the bar is not filled from one side.
+        Rectangle { horizontal-stretch: 1; }
 
         TrayButton {
             text: "Fit";
@@ -447,9 +449,7 @@ export component TimelineTray inherits Rectangle {
             label: "Clips and the playhead catch on edges";
             clicked => { root.snap-changed(!root.snap); }
         }
-
-        Rectangle { horizontal-stretch: 1; }
-
+        Divider { }
         TrayButton {
             glyph: Glyph.more;
             label: I18n.t("trackHeader.more");

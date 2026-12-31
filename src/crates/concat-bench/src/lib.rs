@@ -8,9 +8,12 @@
 //! report is plain text, written a line at a time so that a crash still
 //! leaves everything up to it, with the step that was running last.
 
+mod candidates;
+mod gpu;
 mod measure;
 mod sections;
 mod synth;
+mod system;
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -128,6 +131,21 @@ pub fn run(options: &Options, progress: Box<dyn FnMut(&str)>) -> String {
     sections::thumbnails(&mut report);
     sections::export(&mut report);
     sections::disk(&mut report);
+    // Trials of changes not made yet. Each CANDIDATE line is one to decide on.
+    gpu::trial(&mut report);
+    candidates::blur(&mut report);
+    candidates::smaller_preview(&mut report);
+    candidates::cached_mask(&mut report);
+    candidates::rotation(&mut report);
+    candidates::simd(&mut report);
+    system::scheduling(&mut report);
+    system::memory(&mut report);
+    system::frame_cache(&mut report);
+    system::video_chip(&mut report);
+    system::av1(&mut report);
+    system::export_stages(&mut report);
+    system::loading(&mut report);
+    system::captions(&mut report);
     report.head("end");
     if let Some((now, peak)) = memory() {
         report.line(format!(

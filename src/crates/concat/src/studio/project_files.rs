@@ -95,6 +95,7 @@ impl Studio {
     /// [`Studio::open_project`], which says how it went.
     fn open_project_timed(&mut self, info: ProjectInfo) -> Result<(), String> {
         log::debug!("project: opening {}", info.path);
+        let mut laps = Laps::new();
         // File › Open and Recents from a window with a project in it: that
         // project is closed first, as a close would - saved, its folder let
         // go, its jobs stopped. Swapping the session alone dropped what the
@@ -113,6 +114,7 @@ impl Studio {
             self.save_and_release()
                 .map_err(|error| tf("studio.couldNotSave", &[&error]))?;
         }
+        laps.mark("close previous");
         match self
             .host
             .open_projects
@@ -134,6 +136,7 @@ impl Studio {
                 return Err(tf("studio.projectOpenElsewhere", &[&pid]));
             }
         }
+        laps.mark("claim");
         // When the project was last saved, read before anything opening it
         // can write: what tells a voiceover it lost from one taken out of
         // it; see `voiceover::lost_takes`.
@@ -147,8 +150,10 @@ impl Studio {
         self.carry_from(Some(concat_host::carried::folder(std::path::Path::new(
             &info.path,
         ))));
+        laps.mark("carried effects");
         match Session::open_info(&info) {
             Ok(session) => {
+                laps.mark("read project");
                 if let Err(error) = projects::remember(&self.host.dirs.config, &info) {
                     log::warn!(
                         "project: adding {} to Recents failed: {error}; it opens all the same",
@@ -156,6 +161,7 @@ impl Studio {
                     );
                 }
                 self.pause();
+                laps.mark("recents file");
                 // The proxies of media no longer in the project, or read
                 // as a range they no longer are, go now: nothing else
                 // sweeps cache/proxy.
@@ -178,8 +184,10 @@ impl Studio {
                         project_dir.display()
                     );
                 }
+                laps.mark("proxy sweep");
                 self.session = Some(session);
                 self.refresh_document();
+                laps.mark("document view");
                 self.unread_pending = None;
                 // The dialog starts this project blank: nothing put off in
                 // another is carried in, and what this one cannot find is
@@ -206,6 +214,7 @@ impl Studio {
                     .filter(|folder| std::path::Path::new(folder.as_str()).is_dir())
                     .cloned()
                     .unwrap_or_else(|| info.path.clone());
+                laps.mark("reset state");
                 self.selection.clear();
                 self.transition_selected = None;
                 self.media.selected.clear();
@@ -213,23 +222,29 @@ impl Studio {
                 self.handle(crate::panes::Msg::Timeline(
                     crate::panes::timeline::TimelineMsg::Reset,
                 ));
+                laps.mark("timeline reset");
                 self.on_start = false;
                 self.handle(crate::panes::Msg::Monitor(
                     crate::panes::monitor::MonitorMsg::Opened,
                 ));
+                laps.mark("monitor opened");
                 self.recents = projects::recents(&self.host.dirs.config);
                 self.host.monitor.clear();
                 self.audition = None;
                 self.revision += 1;
                 self.flat = None;
+                laps.mark("recents and monitor");
                 self.sync_audio();
+                laps.mark("audio");
                 self.request_media_art();
                 self.request_preview();
+                laps.mark("media art and preview asked");
                 self.ensure_cutouts();
                 self.ensure_stabilizers();
                 self.ensure_voices();
                 self.ensure_regions();
                 self.follow_transcript();
+                laps.mark("analyses and transcript");
 
                 // Effects this build no longer has, named once as the project
                 // opens: their links stay in the clips, marked not installed.
@@ -295,7 +310,10 @@ impl Studio {
                 // Voiceovers still recording when Concat last let this
                 // project go without them - a crash, a quit without saving
                 // - go back in Media.
+                laps.mark("missing media");
                 crate::panes::voiceover::recover_lost_takes(self, saved);
+                laps.mark("lost takes");
+                log::info!("project: open steps: {}", laps.line());
                 Ok(())
             }
             Err(error) => {
@@ -670,6 +688,37 @@ impl Studio {
 pub(super) struct LostLook {
     epoch: u64,
     again: bool,
+}
+
+/// Times the steps of opening a project. The whole of it runs on the
+/// window's thread, so a slow step is a frozen window; the log names it.
+struct Laps {
+    last: std::time::Instant,
+    steps: Vec<(&'static str, std::time::Duration)>,
+}
+
+impl Laps {
+    fn new() -> Self {
+        Self {
+            last: std::time::Instant::now(),
+            steps: Vec::new(),
+        }
+    }
+
+    /// Ends the step that began at the last mark, and names it.
+    fn mark(&mut self, step: &'static str) {
+        let now = std::time::Instant::now();
+        self.steps.push((step, now - self.last));
+        self.last = now;
+    }
+
+    fn line(&self) -> String {
+        self.steps
+            .iter()
+            .map(|(step, took)| format!("{step} {:.0} ms", took.as_secs_f64() * 1000.0))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
 }
 
 fn next_template_project_name(template_name: &str, location: &str) -> String {

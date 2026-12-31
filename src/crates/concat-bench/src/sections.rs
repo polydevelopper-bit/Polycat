@@ -351,7 +351,7 @@ fn a_clip() -> ClipId {
         .expect("the track exists")
 }
 
-fn layer(frame: &Arc<Frame>) -> PlannedLayer {
+pub(crate) fn layer(frame: &Arc<Frame>) -> PlannedLayer {
     PlannedLayer::picture(a_clip(), Arc::clone(frame))
 }
 

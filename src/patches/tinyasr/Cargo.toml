@@ -1,0 +1,21 @@
+# TinyASR, vendored from https://github.com/dkaraush/tinyasr
+# at commit c2e03f2 (29 December 2026), Apache-2.0, source unchanged.
+# Vendored because the upstream repository carries gigabytes of model history
+# that every CI build would otherwise clone. The models are downloaded by
+# .github/workflows/win81.yml.
+[package]
+name = "tinyasr"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+[features]
+default = ["std"]
+std = []
+c-api = []
+
+[dependencies]

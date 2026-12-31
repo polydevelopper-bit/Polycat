@@ -52,6 +52,8 @@ whisper-rs = { version = "0.16", features = ["raw-api"] }
 # Voice isolation's STFT: pure Rust, MIT or Apache-2.0.
 realfft = { version = "3.5", optional = true }
 
+tinyasr = { path = "../../patches/tinyasr", optional = true }
+
 
 [target.'cfg(target_os = "macos")'.dependencies]
 whisper-rs = { version = "0.16", features = ["metal"] }
@@ -70,6 +72,8 @@ ort = { workspace = true, optional = true, features = ["directml"] }
 # Many voices in eight languages: Kokoro on ONNX Runtime, with spelling
 # rules of our own for each language; see kokoro/mod.rs.
 kokoro = ["dep:concat-infer", "dep:concat-vision"]
+# The captions model that ships with the app, in plain Rust; see tinyasr.rs.
+tinyasr = ["dep:tinyasr"]
 # Fast captions in English and 24 European languages; see parakeet.rs.
 parakeet = ["dep:concat-infer", "dep:concat-vision", "dep:realfft"]
 chatterbox = ["dep:ort", "dep:tokenizers", "dep:concat-vision"]

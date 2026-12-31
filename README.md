@@ -28,6 +28,7 @@ Upgrading hardware is not an option.
 
 - A CI build takes about an hour. **Batch many fixes and features into each build.**
 - **Before every build, add new measurements to the benchmark** so each build returns new data.
+- In the assistant's sandbox run only quick checks and compiles; leave long compiles to GitHub Actions.
 - Use the logs and benchmark reports to decide what to optimize.
 - **Never remove essential editor features** (thumbnails, waveforms) to gain speed.
 - Changes are applied from the browser (GitHub "Upload files"), so deliver changed files as a zip that keeps repo paths.
@@ -146,31 +147,47 @@ Lessons: a "lite" mode that hides features was rejected. An integer GPU path wit
 
 ## 7. Status
 
-**Latest delivery, not yet confirmed built:** `Polycat-timeline-fixes.zip` (items 16–17, Fit/Snap, fainter headers, new benchmark tests). It is applied if `tray.slint` contains `text: "Snap"`.
+**Latest delivery, not yet confirmed built:** `Polycat-bench-tinyasr.zip`. It is applied if `src/crates/concat-bench/src/candidates.rs` exists.
+- Fit, zoom and Snap sit at the right of the timeline toolbar.
+- **TinyASR** captions built in (`concat-speech/src/tinyasr.rs`, source in `src/patches/tinyasr`, models downloaded by CI into `models/tinyasr`). Listed first, so it is the default when no model was chosen. `en es it pt` only; "auto" means English.
+- Benchmark: new `CANDIDATE` lines. **Nothing in the engine changed**; implement only what measures faster on the target PC and looks right.
+- Project open logs `project: open steps: ...`.
+- CI builds libdav1d (warns and carries on if that fails).
 
-**Waiting on owner:** timeline screenshot, log and benchmark from that build.
+**Waiting on owner:** benchmark report and log from that build (open the slow project once).
+
+**From the 30 December log and report (commit c040ac953030)**
+- Opening a 4-track, 4-clip project held the window 1.71 s, so the freeze is not only project size.
+- About 30 effects cost 63 ms or more halved; 14 use the 5x5 blurs `soften` / `halation`.
+
+**First results on a development machine** (x86-64 Xeon, not the target; decide on the owner's report):
+- 5x5 blur in two passes: 9-11x faster kernel, same picture (at most 1 level).
+- Clock wipe from a kept mask: 20x, soft edge differs.
+- SSE4.1 blend, grade, halve: about 3x, identical.
+- Rotation in whole numbers: 3-5x, small mean difference, hard edges differ.
+- Quarter-size looks: 3.5x, visibly different for some (vhs, film).
 
 **Open issues**
-- Opening a big project freezes the window for 4–6 s.
+- Opening a project freezes the window (4-6 s on a big one).
 - Transition tracks leave an empty thin row (the engine keeps transitions on their own track).
 - Camtasia spec not done: green/red range handles and range delete, track names, drag above the top track to make one (unchecked). Spec: follow behaviour, use own icons and colours.
 - Effect/filter thumbnails on the shelf are blank (no GPU to draw them).
-- AI features (captions, cutout, enhance, voices) untested.
-- AV1 input does not decode (no dav1d). Windows 7 unsupported.
+- AI features (cutout, enhance, voices) untested. Windows 7 unsupported.
+- `LICENSE` and `THIRD_PARTY_NOTICES.md` were missing from the 30 December repo zip; restore them (AGPL).
 - Some log text still says effects are left out of previews; it is out of date.
 
 **Next**
-1. Check the pending build.
-2. Fix the project-open freeze.
-3. **Owner's montage features.** Ideas raised, none chosen yet: silence removal, styled auto-captions, intro/outro templates, zoom punches on beats, batch cutting. Ask which first.
+1. Read the new report; implement the winning candidates.
+2. Fix the project-open freeze from the step timings.
+3. Features (tracking, better captions, 3D screen tilt, ...), after optimisation.
 
 ---
 
 ## 8. Diagnostics
 
 - **Logs and reports:** `%LOCALAPPDATA%\app.concat.editor\logs` (Settings > About > folder icon). Set Settings > General > Log level to Everything.
-- **Benchmark:** Settings > Version > Run benchmark (about 10 minutes, close other programs and projects). It self-tests effects, transitions, audio effects, codecs and export, and times compositing, effects, decode, seeks, stacked layers, the whole preview path, thumbnails and disk.
-- **Log lines to read:** `monitor:` (preview fps, read vs draw), `window: late` (UI stalls), `held the window's thread`, `held a frame worker`, the `playback` summary (shown/skipped).
+- **Benchmark:** Settings > Version > Run benchmark (about 10 minutes, close other programs and projects). It self-tests effects, transitions, audio effects, codecs and export, and times compositing, effects, decode, seeks, stacked layers, the whole preview path, thumbnails and disk, then tries candidate optimisations (Direct3D 11 with copy back, two-pass blur, quarter-size looks, SSE4.1, threads, memory, caches, D3D11VA/DXVA2, AV1, export stages, TinyASR).
+- **Log lines to read:** `project: open steps`, `monitor:` (preview fps, read vs draw), `window: late` (UI stalls), `held the window's thread`, `held a frame worker`, the `playback` summary (shown/skipped).
 - **Variables:** `CONCAT_GPU=software` (draw window on CPU) or `gpu`; `CONCAT_HW_H264=1|0`. About > Renderer should read `OpenGL (FemtoVG)`.
 
 ## 9. Testing without the target PC
