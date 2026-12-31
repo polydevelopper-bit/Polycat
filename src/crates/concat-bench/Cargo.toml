@@ -23,7 +23,7 @@ tinyasr = { path = "../../patches/tinyasr" }
 # The Direct3D 11 trial in gpu.rs. d3d11.dll and d3dcompiler_47.dll are part
 # of Windows 8.1.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
