@@ -73,16 +73,41 @@ jobs:
           # it is defined, so it would include a header MSVC does not have.
           sed -i 's/^#ifdef HAVE_UNISTD_H/#if HAVE_UNISTD_H/' /c/ff/include/zconf.h
           cd ..
+          # libdav1d, the AV1 decoder. FFmpeg's own AV1 decoder only drives a
+          # video chip that has AV1, which this PC's has not. It picks its
+          # SIMD at run time, so it needs no AVX. A failure here leaves AV1
+          # out and does not stop the build: look for the warning.
+          DAV1D=
+          if python -m pip install -q meson ninja \
+            && git clone --depth 1 --branch 1.5.1 https://code.videolan.org/videolan/dav1d.git \
+            && ( cd dav1d \
+              && CC=cl python -m mesonbuild.mesonmain setup build --buildtype=release \
+                   --default-library=static -Db_vscrt=md -Denable_tools=false \
+                   -Denable_tests=false --prefix=C:/ff --libdir=lib \
+              && python -m mesonbuild.mesonmain compile -C build \
+              && python -m mesonbuild.mesonmain install -C build ); then
+            cp /c/ff/lib/libdav1d.a /c/ff/lib/dav1d.lib
+            DAV1D=--enable-libdav1d
+          else
+            echo "::warning::dav1d did not build; this FFmpeg has no AV1 decoder"
+          fi
           git clone --depth 1 --branch "$FFMPEG_TAG" https://github.com/FFmpeg/FFmpeg.git
           cd FFmpeg
           export INCLUDE="C:\\ff\\include;$INCLUDE" LIB="C:\\ff\\lib;$LIB"
-          PKG_CONFIG_PATH=/c/ff/lib/pkgconfig ./configure --prefix=/c/ff \
-            --toolchain=msvc --arch=x86_64 --target-os=win64 \
-            --enable-shared --disable-static --disable-programs --disable-doc \
-            --enable-gpl --enable-libx264 --enable-zlib \
-            --enable-d3d11va --enable-dxva2 \
-            --extra-cflags="-MD -D_WIN32_WINNT=0x0602" \
-            || { tail -n 60 ffbuild/config.log; exit 1; }
+          configure() {
+            PKG_CONFIG_PATH=/c/ff/lib/pkgconfig ./configure --prefix=/c/ff \
+              --toolchain=msvc --arch=x86_64 --target-os=win64 \
+              --enable-shared --disable-static --disable-programs --disable-doc \
+              --enable-gpl --enable-libx264 --enable-zlib \
+              --enable-d3d11va --enable-dxva2 \
+              --extra-cflags="-MD -D_WIN32_WINNT=0x0602" "$@"
+          }
+          if ! configure $DAV1D; then
+            tail -n 60 ffbuild/config.log
+            [ -n "$DAV1D" ] || exit 1
+            echo "::warning::FFmpeg would not configure with dav1d; building without it"
+            configure
+          fi
           # Stop here, not an hour on, if the build lacks what the app needs.
           for want in CONFIG_ZLIB CONFIG_LIBX264; do
             grep -q "define $want 1" config.h || { echo "FFmpeg lacks $want"; exit 1; }
@@ -90,7 +115,14 @@ jobs:
           for want in PNG_DECODER MJPEG_DECODER H264_DECODER AAC_ENCODER LIBX264_ENCODER; do
             grep -q "define CONFIG_$want 1" config_components.h || { echo "FFmpeg lacks $want"; exit 1; }
           done
-          make -j"$(nproc)"
+          # A dav1d that configures but will not link must not cost the build.
+          if ! make -j"$(nproc)"; then
+            [ -n "$DAV1D" ] || exit 1
+            echo "::warning::FFmpeg would not build with dav1d; building without it"
+            make clean
+            configure
+            make -j"$(nproc)"
+          fi
           make install
           cp /c/ff/bin/*.lib /c/ff/lib/
 
@@ -145,7 +177,34 @@ jobs:
           Copy-Item "$($built.DirectoryName)\whisper.dll", "$($built.DirectoryName)\ggml*.dll" $dir
           if (-not (Test-Path "$dir\ggml-cpu-sse42.dll")) { throw "ggml-cpu-sse42.dll is missing" }
           Copy-Item "$env:VCToolsRedistDir\x64\Microsoft.VC143.CRT\*.dll" $dir
-          Copy-Item LICENSE, THIRD_PARTY_NOTICES.md $dir
+          foreach ($file in "LICENSE", "THIRD_PARTY_NOTICES.md") {
+            if (Test-Path $file) { Copy-Item $file $dir }
+            else { Write-Output "::warning::$file is not in the repository, so the zip goes without it" }
+          }
+
+      # The captions model that ships with the app (concat-speech, tinyasr.rs),
+      # from the commit the vendored code came from, checked by hash.
+      - name: TinyASR model
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=https://raw.githubusercontent.com/dkaraush/tinyasr/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/models
+          dir=stage/Polycat-win81/models/tinyasr
+          mkdir -p "$dir"
+          curl -sSfL --retry 3 -o "$dir/en-es-it-pt.tzf.gz" "$base/en-es-it-pt.tzf.gz"
+          curl -sSfL --retry 3 -o "$dir/silero_vad.onnx.gz" "$base/silero_vad.onnx.gz"
+          (cd "$dir" && sha256sum -c - <<'SUMS'
+          7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20  en-es-it-pt.tzf.gz
+          4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13  silero_vad.onnx.gz
+          SUMS
+          )
+          gzip -d "$dir/en-es-it-pt.tzf.gz" "$dir/silero_vad.onnx.gz"
+          cp src/patches/tinyasr/LICENSE "$dir/LICENSE-tinyasr.txt"
+          printf '%s\n' \
+            'TinyASR (code and models), Apache-2.0: https://github.com/dkaraush/tinyasr' \
+            'Models trained primarily on YODAS v3 (ESPnet), CC BY 3.0.' \
+            'Voice detection: Silero VAD, MIT: https://github.com/snakers4/silero-vad' \
+            > "$dir/NOTICE.txt"
 
       - name: Check that nothing needs Windows 10
         shell: pwsh
