@@ -298,12 +298,41 @@ pub fn fetch(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(u64, u64), Halt> {
+    let sources = sources(file, upstream);
+    fetch_from(file, sources, partial, estimate, sha256, cancel, progress)
+}
+
+/// [`fetch`] for a file Concat's mirror does not carry: from `url` alone,
+/// or from the copy the person chose with [`supply`]. Asking the mirror
+/// first would only make three misses before the one that answers.
+pub fn fetch_direct(
+    file: &str,
+    url: &str,
+    partial: &Path,
+    estimate: u64,
+    sha256: &str,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<(u64, u64), Halt> {
+    let sources = vec![url.to_owned()];
+    fetch_from(file, sources, partial, estimate, sha256, cancel, progress)
+}
+
+fn fetch_from(
+    file: &str,
+    sources: Vec<String>,
+    partial: &Path,
+    estimate: u64,
+    sha256: &str,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<(u64, u64), Halt> {
     record_failure(file, None);
     if let Some(chosen) = take_supplied(file) {
         return adopt(&chosen, file, partial, sha256, cancel, progress);
     }
     let mut missed: Vec<(String, Missed)> = Vec::new();
-    for url in sources(file, upstream) {
+    for url in sources {
         match attempt(&url, partial, estimate, cancel, progress) {
             Ok(totals) => {
                 verify(partial, sha256).inspect_err(|_| {

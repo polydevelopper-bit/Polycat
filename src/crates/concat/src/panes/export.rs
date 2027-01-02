@@ -36,7 +36,9 @@ use crate::host::{on_ui, spawn_export};
 use crate::i18n::{self, t, tf};
 use crate::panes::Msg;
 use crate::platform;
-use crate::studio::{AUDIO_BPS, EXPORT_CRF, EXPORT_SHORT_SIDES, RATES, Studio, home_folder};
+use crate::studio::{
+    AUDIO_BPS, EXPORT_CRF, EXPORT_QUALITY_CRF, EXPORT_SHORT_SIDES, RATES, Studio, home_folder,
+};
 use crate::ui::{ExportData, ExportPhase};
 use slint::{ModelRc, SharedString, VecModel};
 
@@ -380,9 +382,17 @@ impl ExportPane {
         )
     }
 
-    /// The file's size, in bytes, before it is written: the bitrate is an
-    /// average the encoder holds to, and comes in under on footage too
-    /// calm to need it, so this is the most it should come to, about.
+    /// Whether the file is written at a constant quality rather than at a
+    /// bitrate: H.264 with no bitrate typed. A bitrate is a guess at what
+    /// the picture needs, and one that guesses low shows.
+    pub fn at_constant_quality(&self, studio: &Studio) -> bool {
+        !self.custom && self.codec(studio) == concat_media::VideoCodec::H264
+    }
+
+    /// The file's size, in bytes, before it is written. At a typed bitrate
+    /// the encoder holds to it as an average and comes in under on footage
+    /// too calm to need it; at a constant quality it takes what the picture
+    /// takes, and the recommended bitrate stands in for that, roughly.
     pub fn size_bytes(&self, studio: &Studio) -> f32 {
         let video = self.target_kbps(studio) as f32 * 1000.0;
         (video + AUDIO_BPS) * studio.duration().max(1.0) / 8.0
@@ -501,15 +511,24 @@ impl ExportPane {
         let Some(session) = studio.session.as_ref() else {
             return;
         };
+        let quality = self.at_constant_quality(studio);
         let spec = ExportSpec {
             output: output.clone(),
             // Unused at an average bitrate; the quality the encoder falls
             // back on were it ever not given one.
-            crf: EXPORT_CRF,
+            crf: if quality {
+                EXPORT_QUALITY_CRF
+            } else {
+                EXPORT_CRF
+            },
             preset: "veryfast".into(),
             codec: self.codec(studio),
             ten_bit: self.deep(studio),
-            rate_mode: concat_media::RateMode::Average,
+            rate_mode: if quality {
+                concat_media::RateMode::Vbr
+            } else {
+                concat_media::RateMode::Average
+            },
             bitrate_kbps: self.target_kbps(studio),
             // Video range, what every player and every platform expects.
             color_range: ColorRange::Limited,
@@ -712,6 +731,7 @@ impl ExportPane {
             deep_available: concat_media::VideoCodec::ALL
                 .iter()
                 .any(|codec| codec.ten_bit_available()),
+            ten_bit_offered: self.codec(studio).ten_bit_available(),
             hdr_label: match frame.color {
                 ColorSpace::Pq => "HDR (PQ)",
                 _ => "HDR (HLG)",
@@ -726,6 +746,9 @@ impl ExportPane {
                 let mut words = vec![codec.label().to_owned()];
                 if self.deep(studio) {
                     words.push("10-bit".to_owned());
+                }
+                if self.at_constant_quality(studio) {
+                    words.push(format!("· CRF {EXPORT_QUALITY_CRF}"));
                 }
                 if self.hdr(studio) {
                     words.push(

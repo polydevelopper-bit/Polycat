@@ -10,6 +10,7 @@ use concat_core::time::{FrameRate, Rational};
 use ffmpeg_the_third as ffmpeg;
 
 use crate::decode::ColorRange;
+use crate::encode::SourceColour;
 use crate::error::{Error, Result};
 use crate::ffi;
 
@@ -159,6 +160,44 @@ pub fn probe(path: impl AsRef<Path>) -> Result<MediaInfo> {
         video,
         audio,
         audio_streams,
+    })
+}
+
+/// How a video file tags its colour, for a file written to match it (see
+/// [`crate::Encoder::create_like`]). `None` when the file cannot be opened,
+/// has no picture, or its picture is not YCbCr - RGB, a palette or grey has
+/// no matrix to keep.
+pub fn source_colour(path: impl AsRef<Path>) -> Option<SourceColour> {
+    ffi::init();
+    let input = ffmpeg::format::input(path.as_ref()).ok()?;
+    let stream = ffi::picture(&input)?;
+    let parameters = stream.parameters();
+    // SAFETY: the parameters are live for as long as `input` is; the pixel
+    // format and the colour tags are plain fields.
+    let (format, primaries, transfer, matrix) = unsafe {
+        let raw = &*parameters.as_ptr();
+        (
+            raw.format,
+            raw.color_primaries,
+            raw.color_trc,
+            raw.color_space,
+        )
+    };
+    let descriptor =
+        ffmpeg::format::Pixel::from(ffmpeg::sys::AVPixelFormat(format)).descriptor()?;
+    let rgb = ffmpeg::sys::AV_PIX_FMT_FLAG_RGB | ffmpeg::sys::AV_PIX_FMT_FLAG_PAL;
+    // SAFETY: a descriptor points into libavutil's static table.
+    let (flags, components) = unsafe {
+        let raw = &*descriptor.as_ptr();
+        (raw.flags, raw.nb_components)
+    };
+    if flags & rgb as u64 != 0 || components < 3 {
+        return None;
+    }
+    Some(SourceColour {
+        primaries: primaries.into(),
+        transfer: transfer.into(),
+        matrix: matrix.into(),
     })
 }
 

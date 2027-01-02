@@ -73,6 +73,8 @@ export struct ExportData {
     /// This platform can write ten bits at all. A phone's hardware
     /// encoders take eight, so neither the switch nor HDR is offered there.
     deep-available: bool,
+    /// The codec picked can be written at ten bits: H.264 cannot.
+    ten-bit-offered: bool,
     /// "HDR (HLG)" or "HDR (PQ)": the timeline's own.
     hdr-label: string,
     /// The bitrate the file is written at, in Mbps.
@@ -412,7 +414,7 @@ component OutputSection inherits DialogSection {
     // HDR is ten bits always, so the switch is for SDR alone.
     // The alpha codecs have their depth set: ProRes 4444 is ten bits,
     // VP9 with alpha eight.
-    if !root.data.hdr && root.data.deep-available && !root.data.keeps-alpha: DialogRow {
+    if !root.data.hdr && root.data.ten-bit-offered && !root.data.keeps-alpha: DialogRow {
         label: I18n.t("export.tenBitColour");
         HorizontalLayout {
             alignment: end;

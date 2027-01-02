@@ -318,7 +318,8 @@ impl VideoCodec {
     /// feeds eight bits only. ProRes is ten bits whether asked or not; VP9
     /// with alpha is eight, as libvpx takes its alpha layer at eight only.
     pub fn ten_bit_available(self) -> bool {
-        self.linked(true, true).next().is_some()
+        // H.264 is eight bits here; see `takes_ten_bits`.
+        self != VideoCodec::H264 && self.linked(true, true).next().is_some()
     }
 
     /// Whether the encoder an export would pick first is the platform's
@@ -403,6 +404,61 @@ impl RateMode {
     pub const ALL: [RateMode; 3] = [RateMode::Vbr, RateMode::Cbr, RateMode::Average];
 }
 
+/// How the footage describes its colour, for an SDR file written to match
+/// it (see [`Encoder::create_like`]). A file written with the footage's own
+/// matrix holds the footage's own numbers, so it looks like the footage in
+/// every player, one that ignores the tags included. Converting BT.601
+/// footage to BT.709 is correct on paper and visibly shifted in such a
+/// player.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct SourceColour {
+    /// The footage's primaries, as it tags them.
+    pub primaries: ffmpeg::color::Primaries,
+    /// Its transfer curve.
+    pub transfer: ffmpeg::color::TransferCharacteristic,
+    /// Its YCbCr matrix.
+    pub matrix: ffmpeg::color::Space,
+}
+
+impl SourceColour {
+    /// What a file is written as when the footage does not decide.
+    pub const BT709: SourceColour = SourceColour {
+        primaries: ffmpeg::color::Primaries::BT709,
+        transfer: ffmpeg::color::TransferCharacteristic::BT709,
+        matrix: ffmpeg::color::Space::BT709,
+    };
+
+    /// Whether an SDR file can be written this way: BT.709, BT.601 by
+    /// either of its names, or untagged, which the decoder reads as BT.601.
+    pub fn writable(&self) -> bool {
+        use ffmpeg::color::Space;
+        matches!(
+            self.matrix,
+            Space::BT709 | Space::BT470BG | Space::SMPTE170M | Space::Unspecified
+        )
+    }
+
+    /// Whether both are written with the same numbers: BT.601 goes by two
+    /// names.
+    pub fn same_matrix(&self, other: &SourceColour) -> bool {
+        use ffmpeg::color::Space;
+        let class = |matrix| match matrix {
+            Space::SMPTE170M => Space::BT470BG,
+            other => other,
+        };
+        class(self.matrix) == class(other.matrix)
+    }
+
+    /// The swscale coefficient table that goes with the matrix.
+    fn coefficients(&self) -> i32 {
+        if self.matrix == ffmpeg::color::Space::BT709 {
+            ffmpeg::sys::SWS_CS_ITU709
+        } else {
+            ffmpeg::sys::SWS_CS_ITU601
+        }
+    }
+}
+
 /// Encoder settings.
 #[derive(Clone, Debug)]
 pub struct EncodeOptions {
@@ -463,6 +519,13 @@ impl Default for EncodeOptions {
         }
     }
 }
+
+/// The x264 preset every file is written with. Not "ultrafast": that one
+/// switches off deblocking, adaptive quantisation and CABAC, so skies band
+/// and edges block, and at the same CRF it measured 2.7 dB worse than this
+/// on the owner's footage. "superfast" keeps all three and is the fastest
+/// preset that does.
+const X264_PRESET: &str = "superfast";
 
 /// The x264 presets in speed order, which is also how SVT-AV1 numbers its
 /// own: 13 is the fastest there and 0 the slowest.
@@ -902,7 +965,10 @@ fn opens_here(codec: VideoCodec, encoder_name: &'static str) -> bool {
 /// Sync make ten-bit HEVC and AV1.
 fn takes_ten_bits(encoder_name: &str) -> bool {
     // libvpx's alpha layer is eight bits only, and MPEG-4 is eight bits.
-    if encoder_name == "libvpx-vp9" || encoder_name == "mpeg4" {
+    // x264 can write ten, but that is the High 10 profile, which no chip
+    // decodes and many players show with broken colours, so H.264 is eight
+    // bits here whatever is asked (see `settled`).
+    if encoder_name == "libvpx-vp9" || encoder_name == "mpeg4" || encoder_name == "libx264" {
         return false;
     }
     match Family::of(encoder_name) {
@@ -1217,23 +1283,24 @@ fn open_video(
     // holding the target.
     let bufsize = format!("{}k", options.bitrate_kbps);
     let settings = match encoder_name {
-        // x264 at "veryfast" whatever the export's preset says: this build
-        // is for two-core machines, where "medium" takes over twice as long.
+        // x264 at [`X264_PRESET`] whatever the export's preset says: this
+        // build is for two-core machines, where "medium" takes several
+        // times as long.
         "libx264" if cbr => ffmpeg::dict! {
-            "preset" => "ultrafast",
+            "preset" => X264_PRESET,
             "b" => bitrate.as_str(),
             "minrate" => bitrate.as_str(),
             "maxrate" => bitrate.as_str(),
             "bufsize" => bufsize.as_str(),
         },
         "libx264" if average => ffmpeg::dict! {
-            "preset" => "ultrafast",
+            "preset" => X264_PRESET,
             "b" => bitrate.as_str(),
             "maxrate" => peak.as_str(),
             "bufsize" => window.as_str(),
         },
         "libx264" => ffmpeg::dict! {
-            "preset" => "ultrafast",
+            "preset" => X264_PRESET,
             "crf" => &options.crf.min(51).to_string(),
         },
         // Kvazaar, steered by the bitrate on the context (above). Its own
@@ -1450,7 +1517,9 @@ fn open_video(
 /// stream has no word for full range, so a full-range file would be read
 /// back as video range by everything that opens it. VP9 with alpha is
 /// eight bits, the only depth libvpx takes an alpha layer at, and MPEG-4
-/// has no other. The other codecs' options are left exactly as they were.
+/// has no other. H.264 is eight bits too: its ten-bit profile plays on
+/// little and looks wrong where it half plays. The other codecs' options
+/// are left exactly as they were.
 fn settled(options: &EncodeOptions) -> EncodeOptions {
     let mut options = options.clone();
     match options.codec {
@@ -1458,8 +1527,8 @@ fn settled(options: &EncodeOptions) -> EncodeOptions {
             options.ten_bit = true;
             options.color_range = ColorRange::Limited;
         }
-        VideoCodec::Vp9Alpha | VideoCodec::Mpeg4 => options.ten_bit = false,
-        VideoCodec::H264 | VideoCodec::Hevc | VideoCodec::Av1 => {}
+        VideoCodec::H264 | VideoCodec::Vp9Alpha | VideoCodec::Mpeg4 => options.ten_bit = false,
+        VideoCodec::Hevc | VideoCodec::Av1 => {}
     }
     options
 }
@@ -1621,18 +1690,39 @@ impl Encoder {
         frame_rate: FrameRate,
         options: &EncodeOptions,
     ) -> Result<Self> {
-        use ffmpeg::color::{Primaries, Space, TransferCharacteristic};
+        Self::create_like(
+            path,
+            width,
+            height,
+            frame_rate,
+            options,
+            SourceColour::BT709,
+        )
+    }
+
+    /// [`Encoder::create`] written and tagged as `colour` describes the
+    /// footage, so the file matches it. A colour that is not
+    /// [`SourceColour::writable`] is written BT.709.
+    pub fn create_like(
+        path: impl AsRef<Path>,
+        width: u32,
+        height: u32,
+        frame_rate: FrameRate,
+        options: &EncodeOptions,
+        colour: SourceColour,
+    ) -> Result<Self> {
+        let colour = if colour.writable() {
+            colour
+        } else {
+            SourceColour::BT709
+        };
         Self::create_tagged(
             path,
             width,
             height,
             frame_rate,
             options,
-            (
-                Primaries::BT709,
-                TransferCharacteristic::BT709,
-                Space::BT709,
-            ),
+            (colour.primaries, colour.transfer, colour.matrix),
         )
     }
 
@@ -1909,6 +1999,8 @@ impl Encoder {
         // and the banding a ten-bit file is asked for to be rid of with
         // them. A file with alpha takes its eight-bit RGBA as it did.
         let deep = hdr.is_some() || matches!(pixel_format, Pixel::YUV420P10LE | Pixel::P010LE);
+        // Accurate rounding: the fast converter is a level or so out, which
+        // shows as a picture slightly darker than its footage.
         let mut scaler = scaling::Context::get(
             if deep { Pixel::RGBA64LE } else { Pixel::RGBA },
             width,
@@ -1916,20 +2008,23 @@ impl Encoder {
             pixel_format,
             width,
             height,
-            scaling::Flags::BILINEAR,
+            scaling::Flags::BILINEAR | scaling::Flags::ACCURATE_RND,
         )
         .map_err(|error| ffi::fail("scaler", path, error))?;
-        // BT.709 coefficients from full-range RGB to YUV in the range the
-        // file is tagged with, rather than swscale's BT.601 default: the
-        // file says 709, so the numbers in it are 709, and it says which
-        // range, so the numbers span that range.
+        // The matrix the file is tagged with, from full-range RGB to YUV in
+        // the range it is tagged with: the numbers in it are what it says.
+        let sdr_colour = SourceColour {
+            primaries: tags.0,
+            transfer: tags.1,
+            matrix: tags.2,
+        };
         // SAFETY: `scaler` owns a live SwsContext; the coefficient tables
         // are static and the call only sets fields on the context.
         unsafe {
             let coefficients = ffmpeg::sys::sws_getCoefficients(if hdr.is_some() {
                 ffmpeg::sys::SWS_CS_BT2020
             } else {
-                ffmpeg::sys::SWS_CS_ITU709
+                sdr_colour.coefficients()
             });
             ffmpeg::sys::sws_setColorspaceDetails(
                 scaler.as_mut_ptr(),
@@ -1962,6 +2057,8 @@ impl Encoder {
             light: pq.then(LightLevel::new),
             takes: match pixel_format {
                 _ if deep => None,
+                // The compositor's own YUV is BT.709.
+                _ if tags.2 != ffmpeg::color::Space::BT709 => None,
                 Pixel::NV12 => Some(Chroma::Nv12),
                 Pixel::YUV420P => Some(Chroma::I420),
                 _ => None,
@@ -3764,9 +3861,16 @@ mod tests {
         });
         assert!(!vp9.ten_bit);
         assert_eq!(vp9.color_range, ColorRange::Full);
-        let h264 = settled(&asked);
-        assert!(h264.ten_bit, "the ordinary codecs are left as asked");
-        assert_eq!(h264.color_range, ColorRange::Full);
+        let hevc = settled(&EncodeOptions {
+            codec: VideoCodec::Hevc,
+            ..asked.clone()
+        });
+        assert!(hevc.ten_bit, "the other codecs are left as asked");
+        assert_eq!(hevc.color_range, ColorRange::Full);
+        assert!(
+            !settled(&asked).ten_bit,
+            "H.264 is eight bits: High 10 does not play"
+        );
     }
 
     /// Three bands, opaque red, half-transparent green and clear, written

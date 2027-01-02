@@ -30,13 +30,15 @@ pub mod svg;
 pub mod treat;
 
 pub use decode::{ColorRange, ColorSignal, DecodeOptions, Decoder, FrameSource, SeekableSource};
-pub use encode::{EncodeOptions, Encoder, FrameSink, KEEP_CRF, RateMode, VideoCodec, jpeg};
+pub use encode::{
+    EncodeOptions, Encoder, FrameSink, KEEP_CRF, RateMode, SourceColour, VideoCodec, jpeg,
+};
 pub use error::{Error, Result};
 pub use ffi::{init, linked_version};
 pub use hardware::{HwDevice, HwPolicy, hardware_decode, set_hardware_decode};
 pub use peaks::{Peaks, Pyramid};
 pub use pool::{CacheStats, FrameCache, FrameRequest, Nearest, ReaderPool, SparseStill};
 pub use prefetch::{Cursor, Direction, Moment, Prefetcher, Priority};
-pub use probe::{AudioStream, MediaInfo, VideoStream, probe};
+pub use probe::{AudioStream, MediaInfo, VideoStream, probe, source_colour};
 pub use samples::{AudioDecoder, AudioOptions, STRETCH_RATE, SampleFormat, Stretching};
 pub use treat::{fit, treat, treat_to};

@@ -13,6 +13,36 @@ pub fn total() -> Option<u64> {
     *TOTAL.get_or_init(read)
 }
 
+/// The physical memory free now, in bytes; `None` where the platform will
+/// not say. Asked afresh each time.
+pub fn available() -> Option<u64> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        // SAFETY: as in `read`.
+        unsafe {
+            let mut status: MEMORYSTATUSEX = std::mem::zeroed();
+            status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+            (GlobalMemoryStatusEx(&mut status) != 0).then_some(status.ullAvailPhys)
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: as in `read`.
+        let (pages, size) = unsafe {
+            (
+                libc::sysconf(libc::_SC_AVPHYS_PAGES),
+                libc::sysconf(libc::_SC_PAGESIZE),
+            )
+        };
+        (pages > 0 && size > 0).then(|| pages as u64 * size as u64)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        None
+    }
+}
+
 /// Linux, Android, macOS and the other Unixes: the count of physical pages
 /// times their size, which every one of them answers through `sysconf`.
 #[cfg(unix)]

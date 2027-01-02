@@ -53,6 +53,8 @@ whisper-rs = { version = "0.16", features = ["raw-api"] }
 realfft = { version = "3.5", optional = true }
 
 tinyasr = { path = "../../patches/tinyasr", optional = true }
+# Unpacks TinyASR's downloaded models, which arrive gzipped.
+flate2 = { version = "1", optional = true }
 
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -72,8 +74,9 @@ ort = { workspace = true, optional = true, features = ["directml"] }
 # Many voices in eight languages: Kokoro on ONNX Runtime, with spelling
 # rules of our own for each language; see kokoro/mod.rs.
 kokoro = ["dep:concat-infer", "dep:concat-vision"]
-# The captions model that ships with the app, in plain Rust; see tinyasr.rs.
-tinyasr = ["dep:tinyasr"]
+# TinyASR in plain Rust: the captions model that ships with the app, and the
+# downloadable ones for Arabic, French and German; see tinyasr.rs.
+tinyasr = ["dep:tinyasr", "dep:flate2"]
 # Fast captions in English and 24 European languages; see parakeet.rs.
 parakeet = ["dep:concat-infer", "dep:concat-vision", "dep:realfft"]
 chatterbox = ["dep:ort", "dep:tokenizers", "dep:concat-vision"]

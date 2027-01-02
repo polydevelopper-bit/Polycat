@@ -7,6 +7,7 @@
 //! pixel's colour alone - found by asking it - is run once over a table
 //! instead, and a frame then costs what a hand-written colour filter does.
 
+mod blur;
 #[allow(warnings, clippy::all)]
 mod r#gen;
 #[cfg(test)]
@@ -119,6 +120,7 @@ fn answer(entry: Entry, frame: &[u8], params: &[u8], colour: [f32; 4], uv: [f32;
         pictures: [Picture::NONE; 16],
         frame,
         params,
+        blurs: Default::default(),
     };
     ctx.pictures[0] = Picture {
         data: &data,
@@ -149,6 +151,7 @@ fn colour_alone(entry: Entry, frame: &[u8], params: &[u8]) -> bool {
         pictures: [Picture::NONE; 16],
         frame,
         params,
+        blurs: Default::default(),
     };
     ctx.pictures[0] = Picture {
         data: &data,
@@ -208,9 +211,10 @@ fn table(entry: Entry, frame: &[u8], params: &[u8], key: &str) -> Arc<Table> {
 /// How much smaller a preview works a shader out: by half each way, then
 /// scaled back, on a build drawing the quick way. The uniforms keep the full
 /// size, so blurs and grain stay as wide as they were; only the fineness
-/// halves. An export is never this small, and is never reduced.
+/// halves. An export is never reduced, whatever its size.
 fn preview_shrink(width: u32, height: u32) -> usize {
-    if crate::quick_draw_enabled() && width.max(height) <= 480 && width.min(height) >= 8 {
+    let preview = crate::quick_draw_enabled() && !crate::reference::exporting_now();
+    if preview && width.max(height) <= 480 && width.min(height) >= 8 {
         2
     } else {
         1
@@ -309,6 +313,7 @@ pub(crate) fn run_effect(frame: &mut Frame, pass: &ShaderPass, time: f32, clip_t
                 pictures: [Picture::NONE; 16],
                 frame: &uniform,
                 params: &params,
+                blurs: Default::default(),
             };
             ctx.pictures[0] = Picture {
                 data: &source,
@@ -336,6 +341,72 @@ pub(crate) fn run_effect(frame: &mut Frame, pass: &ShaderPass, time: f32, clip_t
     true
 }
 
+/// Each pixel's angle clockwise from twelve (nought to one) and the length
+/// of that circle through it in pixels: what the clock wipe's shape is made
+/// of, worked out once a size and kept.
+fn clock_face(width: usize, height: usize) -> Arc<Vec<[f32; 2]>> {
+    type Kept = Option<(usize, usize, Arc<Vec<[f32; 2]>>)>;
+    static FACE: Mutex<Kept> = Mutex::new(None);
+    let mut kept = FACE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((w, h, face)) = kept.as_ref()
+        && (*w, *h) == (width, height)
+    {
+        return Arc::clone(face);
+    }
+    let face: Arc<Vec<[f32; 2]>> = Arc::new(
+        (0..width * height)
+            .map(|i| {
+                let x = (i % width) as f32 + 0.5 - width as f32 / 2.0;
+                let y = (i / width) as f32 + 0.5 - height as f32 / 2.0;
+                let turned = (x.atan2(-y) / std::f32::consts::TAU).rem_euclid(1.0);
+                [turned, (x * x + y * y).sqrt() * std::f32::consts::TAU]
+            })
+            .collect(),
+    );
+    *kept = Some((width, height, Arc::clone(&face)));
+    face
+}
+
+/// `concat.clock-wipe` without running its shader for every pixel: off the
+/// hand's edge a pixel is one picture's or the other's, copied, and only the
+/// pixel and a half the shader softens is mixed, in light as it mixes.
+fn clock_wipe(from: &Frame, to: &Frame, progress: f32) -> Frame {
+    let (width, height) = (from.width() as usize, from.height() as usize);
+    let face = clock_face(width, height);
+    let p = progress.clamp(0.0, 1.0);
+    let light = light();
+    let mut out = Frame::black(from.width(), from.height());
+    in_rows(out.pixels_mut(), width, |top, band| {
+        let start = top * width;
+        let end = start + band.len() / 4;
+        let pairs = from.pixels()[start * 4..end * 4]
+            .chunks_exact(4)
+            .zip(to.pixels()[start * 4..end * 4].chunks_exact(4));
+        for ((pixel, (a, b)), &[turned, arc]) in
+            band.chunks_exact_mut(4).zip(pairs).zip(&face[start..end])
+        {
+            let behind = (p - turned) * arc;
+            if p >= 1.0 || behind >= 0.75 {
+                pixel.copy_from_slice(b);
+            } else if behind <= -0.75 {
+                pixel.copy_from_slice(a);
+            } else {
+                let t = (behind + 0.75) / 1.5;
+                let w = t * t * (3.0 - 2.0 * t);
+                let mix = |a: f32, b: f32| a + (b - a) * w;
+                let value = [
+                    mix(light[usize::from(a[0])], light[usize::from(b[0])]),
+                    mix(light[usize::from(a[1])], light[usize::from(b[1])]),
+                    mix(light[usize::from(a[2])], light[usize::from(b[2])]),
+                    mix(f32::from(a[3]) / 255.0, f32::from(b[3]) / 255.0),
+                ];
+                store(pixel, value);
+            }
+        }
+    });
+    out
+}
+
 /// The transition's own shader from `from` to `to`.
 pub(crate) fn run_transition(
     from: &Frame,
@@ -348,6 +419,9 @@ pub(crate) fn run_transition(
     let (width, height) = (from.width(), from.height());
     if width == 0 || height == 0 || to.width() != width || to.height() != height {
         return None;
+    }
+    if package == "concat.clock-wipe" {
+        return Some(clock_wipe(from, to, pass.progress));
     }
     let uniform = uniforms(layout, width, height, [time, 1.0, 0.0, pass.progress]);
     let mut params = pass.params.clone();
@@ -366,6 +440,7 @@ pub(crate) fn run_transition(
         pictures: [Picture::NONE; 16],
         frame: &uniform,
         params: &params,
+        blurs: Default::default(),
     };
     for (slot, data) in [(0, &outgoing), (1, &incoming)] {
         ctx.pictures[slot] = Picture {
@@ -387,6 +462,49 @@ mod tests {
     use concat_effects::Catalogue;
 
     use super::*;
+
+    /// The hand-written clock wipe is the translated shader's picture.
+    #[test]
+    fn the_clock_wipe_is_the_shader_s_own() {
+        let from = picture(96, 54);
+        let mut to = picture(96, 54);
+        for pixel in to.pixels_mut().chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+        }
+        let (_, entry, layout) = TRANSITIONS
+            .iter()
+            .find(|(id, _, _)| *id == "concat.clock-wipe")
+            .expect("translated");
+        for progress in [0.0, 0.2, 0.5, 0.83, 1.0] {
+            let uniform = uniforms(layout, 96, 54, [0.0, 1.0, 0.0, progress]);
+            let params = vec![0u8; ShaderPass::MIN_PARAMS];
+            let (outgoing, incoming) = (linear_picture(&from), linear_picture(&to));
+            let mut ctx = Ctx {
+                pictures: [Picture::NONE; 16],
+                frame: &uniform,
+                params: &params,
+                blurs: Default::default(),
+            };
+            for (slot, data) in [(0, &outgoing), (1, &incoming)] {
+                ctx.pictures[slot] = Picture {
+                    data,
+                    width: 96,
+                    height: 54,
+                };
+            }
+            let mut shader = Frame::black(96, 54);
+            store_scaled(&mut shader, &fill(&ctx, *entry, 96, 54), 96, 54);
+            let quick = clock_wipe(&from, &to, progress);
+            let worst = quick
+                .pixels()
+                .iter()
+                .zip(shader.pixels())
+                .map(|(a, b)| a.abs_diff(*b))
+                .max()
+                .unwrap_or(0);
+            assert!(worst <= 1, "at {progress}: {worst}");
+        }
+    }
 
     fn picture(width: u32, height: u32) -> Frame {
         let mut pixels = Vec::new();

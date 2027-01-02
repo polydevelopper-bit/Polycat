@@ -1,20 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The quick way to draw an ordinary layer: integer arithmetic, one
-//! bilinear step, and the blend done on the stored levels.
+//! bilinear step, and the blend looked up.
 //!
-//! The exact path in the parent module blends in light, which is right and
-//! costs a power and a search a channel a pixel. This one blends the stored
-//! levels as they are, as most editors do, and takes a 1080p clip to a
-//! 720p frame in a few milliseconds a core instead of tens. It draws the
-//! layers nothing but their own alpha and opacity weighs, scaled and moved
-//! but not turned; the rest go the exact way.
+//! The exact path in the parent module samples in floating point and blends
+//! in light, which costs a power and a search a channel a pixel. This one
+//! samples in 256ths and, where a whole layer has one opacity, reads the same
+//! blend in light from a table made once for that opacity, so it lands within
+//! a level of the exact path and takes a 1080p clip to a 720p frame in a few
+//! milliseconds a core instead of tens. Exports draw through it too. It draws
+//! the layers nothing but their own alpha and opacity weighs, scaled and
+//! moved but not turned; the rest go the exact way.
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use concat_core::frame::Frame;
 
-use super::{Band, Geometry, Placed, Weighing};
+use super::{Band, Geometry, Placed, Weighing, curves, encoded, linear};
 
 const BYTES: usize = 4;
 
@@ -41,6 +45,75 @@ pub fn unforce() {
     FORCED.store(0, Ordering::Relaxed);
 }
 
+/// Exports drawing now: while there are any, nothing takes a preview's
+/// shortcuts.
+static EXPORTS: AtomicUsize = AtomicUsize::new(0);
+
+/// Held for as long as an export draws; see [`exporting`].
+pub struct Exporting(());
+
+/// Marks an export under way until the guard is dropped.
+pub fn exporting() -> Exporting {
+    EXPORTS.fetch_add(1, Ordering::SeqCst);
+    Exporting(())
+}
+
+impl Drop for Exporting {
+    fn drop(&mut self) {
+        EXPORTS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Whether an export is drawing.
+pub(crate) fn exporting_now() -> bool {
+    EXPORTS.load(Ordering::SeqCst) > 0
+}
+
+/// Every level over every level at one opacity, blended in light: indexed by
+/// the level over, times 256, plus the level under.
+type Blends = [u8; 1 << 16];
+
+fn blends(alpha: f32) -> Arc<Blends> {
+    // A few opacities in use at once: an overlay, a watermark, a fade.
+    static MADE: Mutex<VecDeque<(u32, Arc<Blends>)>> = Mutex::new(VecDeque::new());
+    let key = alpha.to_bits();
+    if let Ok(made) = MADE.lock()
+        && let Some((_, table)) = made.iter().find(|(at, _)| *at == key)
+    {
+        return Arc::clone(table);
+    }
+    let levels = &curves().levels;
+    let mut table = Box::new([0u8; 1 << 16]);
+    for (over, row) in table.chunks_exact_mut(256).enumerate() {
+        let light = linear(over as f32) * alpha;
+        for (under, out) in row.iter_mut().enumerate() {
+            *out = encoded(light + levels[under] * (1.0 - alpha));
+        }
+    }
+    let table: Arc<Blends> = Arc::from(table);
+    if let Ok(mut made) = MADE.lock() {
+        made.push_front((key, Arc::clone(&table)));
+        made.truncate(8);
+    }
+    table
+}
+
+/// A layer's opacity, and for a translucent one its table of blends.
+pub(super) struct Opacity {
+    alpha: f32,
+    table: Option<Arc<Blends>>,
+}
+
+impl Opacity {
+    pub(super) fn of(opacity: f32) -> Self {
+        let alpha = opacity.clamp(0.0, 1.0);
+        Self {
+            alpha,
+            table: (alpha > 0.0 && alpha < 1.0).then(|| blends(alpha)),
+        }
+    }
+}
+
 /// One destination column: the two source texels it reads and how far
 /// between them, in 256ths.
 #[derive(Clone, Copy)]
@@ -51,18 +124,11 @@ struct Tap {
     fraction: u32,
 }
 
-/// `colour` over `under` by `alpha` in 256ths, on the stored levels.
-#[inline(always)]
-fn weigh(colour: u8, under: u8, alpha: u32) -> u8 {
-    ((u32::from(colour) * alpha + u32::from(under) * (255 - alpha) + 127) / 255) as u8
-}
-
 /// Puts one sample on the ground: `rgba` is the picture's pixel, `opacity`
-/// the layer's in 256ths.
+/// the layer's.
 #[inline(always)]
-pub(super) fn put(under: &mut [u8], rgba: [u32; 4], opacity: u32, weigh_slow: &Weighing<'_>) {
-    let alpha = ((rgba[3] * opacity + 128) >> 8).min(255);
-    if alpha == 0 {
+pub(super) fn put(under: &mut [u8], rgba: [u32; 4], opacity: &Opacity, weigh_slow: &Weighing<'_>) {
+    if rgba[3] == 0 || opacity.alpha <= 0.0 {
         return;
     }
     if under[3] != 255 {
@@ -76,15 +142,28 @@ pub(super) fn put(under: &mut [u8], rgba: [u32; 4], opacity: u32, weigh_slow: &W
         weigh_slow.blend_into(under, sample, 0.5, 0.5);
         return;
     }
-    if alpha == 255 {
-        under[0] = rgba[0] as u8;
-        under[1] = rgba[1] as u8;
-        under[2] = rgba[2] as u8;
+    if rgba[3] == 255 {
+        match &opacity.table {
+            None => {
+                under[0] = rgba[0] as u8;
+                under[1] = rgba[1] as u8;
+                under[2] = rgba[2] as u8;
+            }
+            Some(table) => {
+                for c in 0..3 {
+                    under[c] = table[(rgba[c] as usize) << 8 | usize::from(under[c])];
+                }
+            }
+        }
         return;
     }
-    under[0] = weigh(rgba[0] as u8, under[0], alpha);
-    under[1] = weigh(rgba[1] as u8, under[1], alpha);
-    under[2] = weigh(rgba[2] as u8, under[2], alpha);
+    // A soft edge: its own alpha, worked out as the exact path does.
+    let alpha = rgba[3] as f32 / 255.0 * opacity.alpha;
+    let levels = &curves().levels;
+    for c in 0..3 {
+        let ground = levels[usize::from(under[c])] * (1.0 - alpha);
+        under[c] = encoded(linear(rgba[c] as f32) * alpha + ground);
+    }
 }
 
 /// Draws `layer` into `band` the quick way. `false`, with nothing drawn,
@@ -136,7 +215,7 @@ fn scaled(
     }
     let source = picture.pixels();
     let stride = width * BYTES;
-    let opacity = (weigh_slow.opacity.clamp(0.0, 1.0) * 256.0).round() as u32;
+    let opacity = Opacity::of(weigh_slow.opacity);
 
     // The columns this layer covers, and what each reads.
     let half_w = fitted_w * scale_x / 2.0;
@@ -191,7 +270,7 @@ fn scaled(
             put(
                 &mut out[tap.x * BYTES..tap.x * BYTES + BYTES],
                 rgba,
-                opacity,
+                &opacity,
                 weigh_slow,
             );
         }

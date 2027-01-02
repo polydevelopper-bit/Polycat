@@ -986,7 +986,7 @@ impl CaptionsPane {
         // The fast model hears thirty seconds in under a second on a
         // laptop's CPU, whatever its size on disk.
         let per_window = learned.per_unit.unwrap_or(
-            if model == concat_speech::parakeet::ID || model == concat_speech::tinyasr::ID {
+            if model == concat_speech::parakeet::ID || concat_speech::tinyasr::is_ours(&model) {
                 FAST_WINDOW_SECONDS
             } else {
                 0.3 + megabytes * WINDOW_SECONDS_PER_MB

@@ -101,6 +101,10 @@ pub enum Lane {
     Refine,
 }
 
+/// How long a frame may be out before it is taken for lost: well past the
+/// slowest real one, a first decode off a cold disk.
+const LOST: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// How soon after its last move the playhead counts as still moving, so
 /// the next frame asked for is a scrub's: a pointer reports every 16 ms
 /// while it drags, a held arrow key every 30 to 50.
@@ -132,6 +136,8 @@ pub struct MonitorPane {
     quality: HashMap<String, usize>,
     /// When the request out now was sent.
     asked: Option<std::time::Instant>,
+    /// When the refine out now was sent.
+    refined: Option<std::time::Instant>,
     /// How the frames of the current playback arrived.
     cadence: Cadence,
     /// The instant last asked for, and when the playhead last moved: a
@@ -154,34 +160,46 @@ struct Cadence {
     repeated: u32,
     /// Timeline frames that passed without ever being shown.
     skipped: u32,
+    /// Times the playhead was moved ahead by hand while playing.
+    jumps: u32,
     /// The longest a request waited for its frame.
     worst: std::time::Duration,
-    last: Option<i64>,
+    /// The frame shown last, and when.
+    last: Option<(i64, std::time::Instant)>,
 }
 
 impl Cadence {
-    /// Counts a frame of the timeline frame `index` that took `wait`.
-    fn count(&mut self, index: i64, wait: std::time::Duration) {
+    /// Counts a frame of the timeline frame `index` that took `wait`, on a
+    /// timeline of `fps`.
+    fn count(&mut self, index: i64, wait: std::time::Duration, fps: f64) {
         self.shown += 1;
         self.worst = self.worst.max(wait);
         match self.last {
-            Some(last) if index == last => self.repeated += 1,
-            Some(last) if index > last + 1 => {
-                self.skipped += u32::try_from(index - last - 1).unwrap_or(u32::MAX);
+            Some((last, _)) if index == last => self.repeated += 1,
+            Some((last, at)) if index > last + 1 => {
+                // Further on than the time since could have played is a
+                // click on the ruler, not frames that were missed.
+                let played = (at.elapsed().as_secs_f64() * fps * 1.5) as i64 + 5;
+                if index - last > played {
+                    self.jumps += 1;
+                } else {
+                    self.skipped += u32::try_from(index - last - 1).unwrap_or(u32::MAX);
+                }
             }
             _ => {}
         }
-        self.last = Some(index);
+        self.last = Some((index, std::time::Instant::now()));
     }
 
     /// Logs what was counted and starts over.
     fn report(&mut self, fps: f64) {
         if self.shown > 0 {
             log::info!(
-                "playback: {} frames shown at {fps:.3} fps · {} repeated, {} skipped · worst wait {}",
+                "playback: {} frames shown at {fps:.3} fps · {} repeated, {} skipped, {} jumps · worst wait {}",
                 self.shown,
                 self.repeated,
                 self.skipped,
+                self.jumps,
                 concat_log::span(self.worst),
             );
         }
@@ -218,7 +236,7 @@ impl MonitorPane {
                 let wait = self.asked.take().map(|at| at.elapsed()).unwrap_or_default();
                 if spec.moving && result.is_ok() {
                     self.cadence
-                        .count((spec.time * fps + 1e-6).floor() as i64, wait);
+                        .count((spec.time * fps + 1e-6).floor() as i64, wait, fps);
                 } else if !spec.moving {
                     self.cadence.report(fps);
                 }
@@ -247,9 +265,30 @@ impl MonitorPane {
                 }
                 self.request(studio, Lane::Main);
             }
-            MonitorMsg::Opened => self.failed = false,
-            MonitorMsg::Closed => self.image = slint::Image::default(),
+            MonitorMsg::Opened => {
+                self.failed = false;
+                self.forget_requests();
+            }
+            MonitorMsg::Closed => {
+                self.image = slint::Image::default();
+                self.forget_requests();
+            }
         }
+    }
+
+    /// Forgets what is out. A frame asked for a project that has closed is
+    /// dropped on its way back (`spawn_frame`), so nothing else would ever
+    /// clear `busy`, and the monitor would draw nothing again until the app
+    /// restarted.
+    fn forget_requests(&mut self) {
+        self.busy = false;
+        self.wanted = false;
+        self.refining = false;
+        self.inexact = false;
+        self.asked = None;
+        self.refined = None;
+        self.moved = None;
+        self.rest.stop();
     }
 
     /// Puts a worker's frame on the monitor, or says once why it could not.
@@ -373,6 +412,16 @@ impl MonitorPane {
             return;
         }
         let refine = lane == Lane::Refine;
+        // Whatever lost an answer, the monitor goes on without it.
+        let lost = |sent: Option<std::time::Instant>| sent.is_none_or(|at| at.elapsed() > LOST);
+        if self.busy && lost(self.asked) {
+            log::warn!("monitor: a frame asked for never came back; asking again");
+            self.busy = false;
+        }
+        if self.refining && lost(self.refined) {
+            log::warn!("monitor: an exact frame asked for never came back");
+            self.refining = false;
+        }
         // A refine out does not hold up a scrub - the frame it walks to may
         // be most of a second away - but an exact request waits for it, as
         // it waits for any other.
@@ -436,6 +485,7 @@ impl MonitorPane {
         let monitor = studio.host.monitor.clone();
         if refine {
             self.refining = true;
+            self.refined = Some(std::time::Instant::now());
         } else {
             self.busy = true;
             self.wanted = false;
@@ -444,16 +494,21 @@ impl MonitorPane {
         spawn_frame(
             move || {
                 // On the window's device the frame stays a texture; without
-                // one it comes back as pixels and is uploaded here.
-                let frame = if monitor.has_gpu() {
-                    monitor
-                        .frame_sources(Arc::clone(&clips), &settings, spec)
-                        .map(Picture::Sources)
-                } else {
-                    monitor
-                        .frame_pixels(Arc::clone(&clips), &settings, spec)
-                        .map(|(bytes, exact)| Picture::Pixels(bytes, width, height, exact))
-                };
+                // one it comes back as pixels and is uploaded here. A panic
+                // is caught so that an answer still goes back.
+                let draw = std::panic::AssertUnwindSafe(|| {
+                    if monitor.has_gpu() {
+                        monitor
+                            .frame_sources(Arc::clone(&clips), &settings, spec)
+                            .map(Picture::Sources)
+                    } else {
+                        monitor
+                            .frame_pixels(Arc::clone(&clips), &settings, spec)
+                            .map(|(bytes, exact)| Picture::Pixels(bytes, width, height, exact))
+                    }
+                });
+                let frame = std::panic::catch_unwind(draw)
+                    .unwrap_or_else(|_| Err("drawing the frame failed".into()));
                 // Decode-ahead for whatever comes next, on a worker of its
                 // own, so the frame goes to the window without waiting for
                 // it and the next frame can start meanwhile. Playing, the
@@ -556,11 +611,14 @@ mod tests {
         let ms = std::time::Duration::from_millis;
         let mut cadence = Cadence::default();
         for (index, wait) in [(0, 10), (1, 12), (1, 40), (4, 8)] {
-            cadence.count(index, ms(wait));
+            cadence.count(index, ms(wait), 30.0);
         }
-        assert_eq!(cadence.shown, 4);
+        assert_eq!(cadence.shown, 4, "before the jump");
         assert_eq!(cadence.repeated, 1);
         assert_eq!(cadence.skipped, 2, "frames 2 and 3 never came");
+        cadence.count(900, ms(1), 30.0);
+        assert_eq!(cadence.skipped, 2, "a jump is not a skip");
+        assert_eq!(cadence.jumps, 1);
         assert_eq!(cadence.worst, ms(40));
         cadence.report(30.0);
         assert_eq!(cadence, Cadence::default(), "a report starts over");

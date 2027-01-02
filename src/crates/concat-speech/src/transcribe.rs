@@ -1009,6 +1009,7 @@ impl Transcriber {
             // the one used until another is chosen.
             models: built_in_model_status()
                 .into_iter()
+                .chain(downloadable_status(dirs))
                 .chain(KNOWN_MODELS.iter().map(|model| ModelStatus {
                     id: model.id.to_owned(),
                     label: model.label.to_owned(),
@@ -1042,6 +1043,10 @@ impl Transcriber {
             } else {
                 Err("TinyASR ships with the app, in models/tinyasr beside the program; unzip the whole build again".into())
             };
+        }
+        #[cfg(feature = "tinyasr")]
+        if let Some(variant) = crate::tinyasr::variant(id) {
+            return crate::tinyasr::download(dirs, variant, job.cancel_flag(), &mut progress);
         }
         #[cfg(feature = "parakeet")]
         if id == crate::parakeet::ID {
@@ -1085,6 +1090,10 @@ impl Transcriber {
         if id == crate::parakeet::ID {
             return Some(crate::parakeet::sources());
         }
+        #[cfg(feature = "tinyasr")]
+        if let Some(variant) = crate::tinyasr::variant(id) {
+            return Some(crate::tinyasr::sources(variant));
+        }
         known(id)?;
         let file = model_archive(id);
         let sources = concat_host::models::sources(&file, &model_upstream(id));
@@ -1101,6 +1110,13 @@ impl Transcriber {
         #[cfg(feature = "tinyasr")]
         if id == crate::tinyasr::ID {
             return Err("TinyASR is part of the app and cannot be removed here".into());
+        }
+        #[cfg(feature = "tinyasr")]
+        if let Some(variant) = crate::tinyasr::variant(id) {
+            if self.gate.is_busy() {
+                return Err("a transcription is running - wait for it or cancel it first".into());
+            }
+            return crate::tinyasr::delete(dirs, variant);
         }
         #[cfg(feature = "parakeet")]
         if id == crate::parakeet::ID {
@@ -1154,11 +1170,11 @@ impl Transcriber {
         let job = self.gate.begin("transcription")?;
         let cancel = job.cancel_handle();
 
-        // The built-in model is a road of its own: it needs no ggml, no
-        // whisper voice detector and no download.
+        // TinyASR is a road of its own: it needs no ggml and no whisper
+        // voice detector.
         #[cfg(feature = "tinyasr")]
-        if request.model_id == crate::tinyasr::ID {
-            return run_built_in(request, &cancel, &mut progress);
+        if crate::tinyasr::is_ours(&request.model_id) {
+            return run_tinyasr(dirs, request, &cancel, &mut progress);
         }
 
         // The fast model chosen hears its own languages and hands the rest
@@ -1602,10 +1618,10 @@ fn fast_hears(dirs: &AppDirs, fast_chosen: bool, language: Option<&str>) -> bool
 /// all - which a caption forgives and a cut does not.
 pub fn hearing(dirs: &AppDirs, model: &str, language: Option<&str>) -> (String, bool) {
     let language = language.filter(|code| !code.is_empty() && *code != "auto");
-    // The built-in model times every word, and the fast model does not take
-    // its runs over.
+    // TinyASR times every word, and the fast model does not take its runs
+    // over.
     #[cfg(feature = "tinyasr")]
-    if model == crate::tinyasr::ID {
+    if crate::tinyasr::is_ours(model) {
         return (model.to_owned(), true);
     }
     #[cfg(feature = "parakeet")]
@@ -1636,10 +1652,34 @@ fn built_in_model_status() -> Option<ModelStatus> {
     }
 }
 
-/// A run of the built-in model: the clip's sound read, heard, and laid into
+/// The rows of TinyASR's downloadable models, where the build has them.
+fn downloadable_status(dirs: &AppDirs) -> Vec<ModelStatus> {
+    #[cfg(feature = "tinyasr")]
+    {
+        crate::tinyasr::VARIANTS
+            .iter()
+            .map(|variant| ModelStatus {
+                id: variant.id.to_owned(),
+                label: variant.label.to_owned(),
+                blurb: variant.blurb.to_owned(),
+                english_only: false,
+                size_bytes: variant.download_bytes,
+                downloaded: crate::tinyasr::variant_files(dirs, variant).is_some(),
+            })
+            .collect()
+    }
+    #[cfg(not(feature = "tinyasr"))]
+    {
+        let _ = dirs;
+        Vec::new()
+    }
+}
+
+/// A run of a TinyASR model: the clip's sound read, heard, and laid into
 /// captions. It leaves a thread or two to the app, as whisper does.
 #[cfg(feature = "tinyasr")]
-fn run_built_in(
+fn run_tinyasr(
+    dirs: &AppDirs,
     request: &TranscribeRequest,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(JobStage),
@@ -1664,7 +1704,7 @@ fn run_built_in(
         .map(|count| count.get().saturating_sub(2).clamp(1, 4))
         .unwrap_or(1);
     progress(JobStage::Loading);
-    let mut model = crate::tinyasr::TinyAsr::open(threads)?;
+    let mut model = crate::tinyasr::TinyAsr::open(dirs, &request.model_id, threads)?;
     let total = (samples.len() as f64 / 16_000.0).max(1e-6);
     let started = std::time::Instant::now();
     let words = model.recognise(&samples, language, cancel, &mut |heard| {

@@ -63,6 +63,8 @@ pub struct Ctx<'a> {
     pub pictures: [Picture<'a>; 16],
     pub frame: &'a [u8],
     pub params: &'a [u8],
+    /// The blurs worked out for these pictures; see `blur.rs`.
+    pub(super) blurs: [std::sync::OnceLock<super::blur::Blur>; 2],
 }
 
 #[inline]

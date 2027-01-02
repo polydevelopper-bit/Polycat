@@ -762,35 +762,46 @@ pub fn media(report: &mut Report) {
     let (frames_720, frames_1080) = if quick { (300, 45) } else { (300, 90) };
     let p720 = report.work.join("a720.mp4");
     let p1080 = report.work.join("a1080.mp4");
-    let p1080_fast = report.work.join("a1080_ultrafast.mp4");
-    for (label, path, w, h, frames, preset) in [
+    let p1080_average = report.work.join("a1080_average.mp4");
+    // x264 runs "superfast" whatever preset is asked for; what an export
+    // chooses is how its quality is steered.
+    let constant = EncodeOptions {
+        crf: 16,
+        ..encode_options("veryfast")
+    };
+    let average = EncodeOptions {
+        rate_mode: concat_media::RateMode::Average,
+        bitrate_kbps: 8000,
+        ..encode_options("veryfast")
+    };
+    for (label, path, w, h, frames, options) in [
         (
-            "encode 1280x720 x264 veryfast",
+            "encode 1280x720 x264 CRF 18",
             &p720,
             1280,
             720,
             frames_720,
-            "veryfast",
+            encode_options("veryfast"),
         ),
         (
-            "encode 1920x1080 x264 veryfast",
+            "encode 1920x1080 x264 CRF 16 (exports with no bitrate typed)",
             &p1080,
             1920,
             1080,
             frames_1080,
-            "veryfast",
+            constant,
         ),
         (
-            "encode 1920x1080 x264 ultrafast",
-            &p1080_fast,
+            "encode 1920x1080 x264 at 8 Mbps (exports with a typed bitrate)",
+            &p1080_average,
             1920,
             1080,
             frames_1080,
-            "ultrafast",
+            average,
         ),
     ] {
         report.step(label, |report| {
-            let seconds = synth::video(path, w, h, frames, &encode_options(preset))?;
+            let seconds = synth::video(path, w, h, frames, &options)?;
             let size = std::fs::metadata(path).map_or(0, |meta| meta.len());
             report.line(format!(
                 "{label}: {:.1} fps, {:.1} s for {frames} frames, file {:.1} MB",
@@ -812,11 +823,15 @@ pub fn media(report: &mut Report) {
             "decode 1080p, software, deblocking skipped (how scrub copies are made)",
             software.clone().roughly(),
         ),
+        (
+            "decode 1080p, software, converted exactly (how exports read)",
+            software.clone().exactly(),
+        ),
     ] {
         report.step(label, |report| {
             let (frames, seconds, how) = read_all(&p1080, &options)?;
             let fps = f64::from(frames) / seconds;
-            if !label.contains("deblocking") {
+            if label == "decode 1080p, software" {
                 software_fps = fps;
             }
             report.line(format!("{label}: {fps:.1} fps [{how}]"));

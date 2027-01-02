@@ -29,8 +29,10 @@ impl Studio {
     /// that plays another of its media's streams, that stream's waveform
     /// too, so a lane shows the sound it will make.
     pub(crate) fn request_media_art(&mut self) {
+        let started = std::time::Instant::now();
         // A song's beats are heard alongside its waveform; see beats.rs.
         self.request_beats();
+        let beats = started.elapsed();
         let Some(session) = self.session.as_ref() else {
             return;
         };
@@ -75,6 +77,7 @@ impl Studio {
             );
             self.proxied.insert(id);
         }
+        let proxies = started.elapsed() - beats;
         /// A media item whose own art is missing, or another of its audio
         /// streams whose waveform a clip plays.
         struct Want {
@@ -164,21 +167,10 @@ impl Studio {
                 continue;
             }
 
-            // Restore pictures from the project's JPEG artwork cache before
-            // starting a decoder. Peaks already have their own disk cache in
-            // concat-media; thumbnails and filmstrips are what used to be
-            // recreated on every project open.
-            let mut missing = self.missing_art(&id, &kind, has_audio);
-            if missing.poster || missing.strip {
-                let cached = cached_media_art(&project_path, &id, &path, kind.clone());
-                if let Some(image) = cached.thumbnail {
-                    self.media.thumbs.insert(id.clone(), image);
-                }
-                if let Some(strip) = cached.strip {
-                    self.strips.insert(id.clone(), strip.into());
-                }
-                missing = self.missing_art(&id, &kind, has_audio);
-            }
+            // Pictures already in the project's artwork cache are read by
+            // the same jobs, on a worker: a decoder starts only for one that
+            // is not there.
+            let missing = self.missing_art(&id, &kind, has_audio);
 
             if missing.poster {
                 self.art_pending.insert(poster_key(&id));
@@ -233,7 +225,20 @@ impl Studio {
                 );
             }
         }
+        let jobs = started.elapsed() - beats - proxies;
         self.request_window_art();
+        // On the window's thread, so a slow one says where the time went.
+        let all = started.elapsed();
+        if all.as_millis() > 100 {
+            log::info!(
+                "media art asked in {}: beats {}, scrub copies {}, art jobs {}, zoomed strips {}",
+                concat_log::span(all),
+                concat_log::span(beats),
+                concat_log::span(proxies),
+                concat_log::span(jobs),
+                concat_log::span(all - beats - proxies - jobs),
+            );
+        }
     }
 
     /// Lets the media `ids` try their art again: their files could not be
@@ -317,6 +322,7 @@ impl Studio {
             level: u32,
             cell: u32,
             duration: f64,
+            range: Option<concat_media::ColorRange>,
         }
         let mut shown: HashSet<String> = HashSet::new();
         let mut wanted: Vec<Want> = Vec::new();
@@ -354,6 +360,7 @@ impl Studio {
                 level,
                 cell,
                 duration,
+                range: item.range.as_ref().and_then(concat_export::engine_range),
             });
         }
         if self.windows.len() > WINDOWS_KEPT {
@@ -367,15 +374,12 @@ impl Studio {
                 level,
                 cell,
                 duration,
+                range,
             } = want;
-            if let Some(strip) = cached_window_art(&project_path, &id, &path, level, cell) {
-                self.windows.insert(key, strip.into());
-                continue;
-            }
             self.window_pending.insert(key);
             let project = project_path.clone();
             spawn_strip(
-                move || window_art(id, path, project, level, cell, duration),
+                move || window_art(id, path, project, level, cell, duration, range),
                 |studio, _, _, art: WindowArt| {
                     let key = window_key(&art.id, art.level, art.cell);
                     studio.window_pending.remove(&key);

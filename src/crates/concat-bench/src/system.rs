@@ -97,6 +97,15 @@ pub fn memory(report: &mut Report) {
         std::hint::black_box(&kept);
     });
     report.timing("copy into the same buffer", reused, "frame");
+    let frame = synth::frame(1920, 1080, 0);
+    let recycled = measure(300, || {
+        std::hint::black_box(frame.clone());
+    });
+    report.timing(
+        "copy a frame as the engine does now, its buffer recycled",
+        recycled,
+        "frame",
+    );
     report.line(format!(
         "CANDIDATE buffer reuse: saves {:.2} ms for every 1080p copy that now allocates",
         fresh.avg_ms - reused.avg_ms
@@ -336,6 +345,29 @@ pub fn av1(report: &mut Report) {
             f64::from(frames) / start.elapsed().as_secs_f64(),
             decoder.codec_name()
         ));
+        Ok(())
+    });
+}
+
+/// The heavy looks at the size and the sampling an export draws them.
+pub fn export_looks(report: &mut Report) {
+    report.head("heavy looks as an export draws them: 1920x1080, exact");
+    report.step("looks", |report| {
+        let catalogue = Catalogue::builtin();
+        let _exporting = concat_render::exporting();
+        let source = synth::frame(1920, 1080, 3);
+        for name in ["soft-light", "dreamy", "vivid"] {
+            let Some(pass) = catalogue
+                .get(&format!("concat.{name}"))
+                .and_then(|package| package.pass(&BTreeMap::new(), None))
+            else {
+                continue;
+            };
+            let mut frame = source.clone();
+            let t = Instant::now();
+            concat_render::run_effects(&mut frame, std::slice::from_ref(&pass), 1.0, 0.2);
+            report.line(format!("  {name}: {:.0} ms a frame", ms(t)));
+        }
         Ok(())
     });
 }

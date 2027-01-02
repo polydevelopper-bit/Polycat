@@ -18,8 +18,10 @@
 
 mod fast;
 
+pub(crate) use fast::exporting_now;
 pub use fast::{
-    enabled as quick_draw_enabled, force as force_quick_draw, unforce as unforce_quick_draw,
+    Exporting, enabled as quick_draw_enabled, exporting, force as force_quick_draw,
+    unforce as unforce_quick_draw,
 };
 
 use std::borrow::Cow;
@@ -220,13 +222,80 @@ fn top_bytes(deep: &Frame) -> Frame {
 /// `a` towards `b` by `amount` in their stored gamma: the old transition
 /// shapes, which the GPU also runs in gamma through its legacy wrapper.
 pub(crate) fn mix_frames(a: &Frame, b: &Frame, amount: f32) -> Frame {
-    let amount = amount.clamp(0.0, 1.0);
+    // In 32768ths: for eight-bit levels, the float mix rounded.
+    let weight = (amount.clamp(0.0, 1.0) * 32768.0).round() as i32;
     let mut out = a.clone();
-    for (pixel, over) in out.pixels_mut().iter_mut().zip(b.pixels().iter()) {
-        let base = f32::from(*pixel);
-        *pixel = (base + (f32::from(*over) - base) * amount).round() as u8;
+    let length = out.pixels().len().min(b.pixels().len());
+    if weight >= 32768 {
+        out.pixels_mut()[..length].copy_from_slice(&b.pixels()[..length]);
+    } else if weight > 0 {
+        if (a.width(), a.height()) == (b.width(), b.height()) {
+            let width = a.width() as usize;
+            crate::kernels::in_rows(out.pixels_mut(), width, |top, band| {
+                let over = &b.pixels()[top * width * BYTES_PER_PIXEL..][..band.len()];
+                mix_bytes(band, over, weight);
+            });
+        } else {
+            mix_bytes(
+                &mut out.pixels_mut()[..length],
+                &b.pixels()[..length],
+                weight,
+            );
+        }
     }
     out
+}
+
+/// `under` towards `over` by `weight` in 32768ths, below one whole.
+fn mix_bytes(under: &mut [u8], over: &[u8], weight: i32) {
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("ssse3") {
+        // SAFETY: SSSE3 is checked, and the weight fits sixteen bits.
+        unsafe { mix_bytes_ssse3(under, over, weight) };
+        return;
+    }
+    mix_bytes_plain(under, over, weight);
+}
+
+fn mix_bytes_plain(under: &mut [u8], over: &[u8], weight: i32) {
+    for (level, &top) in under.iter_mut().zip(over) {
+        let base = i32::from(*level);
+        *level = (base + (((i32::from(top) - base) * weight + 16384) >> 15)) as u8;
+    }
+}
+
+/// [`mix_bytes_plain`], sixteen bytes at a time.
+///
+/// # Safety
+/// SSSE3, and a weight under 32768.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "ssse3")]
+unsafe fn mix_bytes_ssse3(under: &mut [u8], over: &[u8], weight: i32) {
+    use std::arch::x86_64::*;
+    let w = _mm_set1_epi16(weight as i16);
+    let zero = _mm_setzero_si128();
+    let length = under.len().min(over.len());
+    let whole = length - length % 16;
+    for (d, s) in under[..whole]
+        .chunks_exact_mut(16)
+        .zip(over[..whole].chunks_exact(16))
+    {
+        // SAFETY: both chunks are sixteen bytes; the loads are unaligned.
+        let (a, b) = unsafe {
+            (
+                _mm_loadu_si128(d.as_ptr().cast()),
+                _mm_loadu_si128(s.as_ptr().cast()),
+            )
+        };
+        // a + ((b - a) * w + 16384 >> 15), eight levels to a register.
+        let half =
+            |a: __m128i, b: __m128i| _mm_add_epi16(a, _mm_mulhrs_epi16(_mm_sub_epi16(b, a), w));
+        let low = half(_mm_unpacklo_epi8(a, zero), _mm_unpacklo_epi8(b, zero));
+        let high = half(_mm_unpackhi_epi8(a, zero), _mm_unpackhi_epi8(b, zero));
+        // SAFETY: `d` is sixteen writable bytes.
+        unsafe { _mm_storeu_si128(d.as_mut_ptr().cast(), _mm_packus_epi16(low, high)) };
+    }
+    mix_bytes_plain(&mut under[whole..length], &over[whole..length], weight);
 }
 
 /// One layer made ready to draw: its picture, its placement, and what
@@ -661,6 +730,7 @@ fn copy_aligned(
     let src_stride = picture.width() as usize * BYTES_PER_PIXEL;
     let dst_stride = band.width as usize * BYTES_PER_PIXEL;
     let span = columns as usize * BYTES_PER_PIXEL;
+    let whole = fast::Opacity::of(1.0);
     for row in 0..rows as usize {
         let from = (src_y as usize + row) * src_stride + src_x as usize * BYTES_PER_PIXEL;
         let to = (dst_y as usize + row) * dst_stride + dst_x as usize * BYTES_PER_PIXEL;
@@ -676,7 +746,7 @@ fn copy_aligned(
         {
             if fast && weigh.trivial {
                 let rgba = std::array::from_fn(|c| u32::from(src[c]));
-                fast::put(dst, rgba, 256, weigh);
+                fast::put(dst, rgba, &whole, weigh);
                 continue;
             }
             let sample = std::array::from_fn(|c| f32::from(src[c]));
@@ -1390,43 +1460,61 @@ mod encoding_tests {
             let (mean, worst) =
                 difference(&drawn(w, h, layers(), true), &drawn(w, h, layers(), false));
             assert!(
-                mean < 1.0 && worst < 12,
+                mean < 0.3 && worst <= 2,
                 "{w}x{h}: mean {mean}, worst {worst}"
             );
         }
     }
 
+    /// The integer mix is the float one, for every pair of levels.
     #[test]
-    fn the_quick_path_blends_the_stored_levels() {
-        let mut ground = Frame::black(64, 36);
-        ground.fill([200, 0, 0, 255]);
-        let mut over = Frame::black(64, 36);
-        over.fill([0, 0, 200, 128]);
-        let frame = drawn(
-            64,
-            36,
-            vec![layer_of(ground.clone(), 1.0), layer_of(over.clone(), 1.0)],
-            true,
-        );
-        let at = (18 * 64 + 32) * 4;
-        let p = &frame.pixels()[at..at + 4];
-        assert!((i32::from(p[0]) - 100).abs() <= 2, "{p:?}");
-        assert!((i32::from(p[2]) - 100).abs() <= 2, "{p:?}");
-        assert_eq!(p[3], 255);
-        // The same by opacity alone.
-        let mut opaque = Frame::black(64, 36);
-        opaque.fill([0, 0, 200, 255]);
-        let frame = drawn(
-            64,
-            36,
-            vec![layer_of(ground, 1.0), layer_of(opaque, 0.5)],
-            true,
-        );
-        let p = &frame.pixels()[at..at + 4];
-        assert!(
-            (i32::from(p[0]) - 100).abs() <= 2 && (i32::from(p[2]) - 100).abs() <= 2,
-            "{p:?}"
-        );
+    fn the_mix_is_the_float_one_rounded() {
+        let pairs: Vec<u8> = (0..256 * 256).flat_map(|i| [(i % 256) as u8; 4]).collect();
+        let others: Vec<u8> = (0..256 * 256).flat_map(|i| [(i / 256) as u8; 4]).collect();
+        let a = Frame::from_rgba(256, 256, pairs).expect("sized");
+        let b = Frame::from_rgba(256, 256, others).expect("sized");
+        for amount in [0.0f32, 0.1, 0.25, 0.5, 0.75, 0.9999, 1.0] {
+            let mixed = mix_frames(&a, &b, amount);
+            for ((got, x), y) in mixed.pixels().iter().zip(a.pixels()).zip(b.pixels()) {
+                let want = (f32::from(*x) + (f32::from(*y) - f32::from(*x)) * amount).round() as u8;
+                assert!(
+                    got.abs_diff(want) <= 1,
+                    "{x} to {y} at {amount}: {got} for {want}"
+                );
+            }
+        }
+    }
+
+    /// Exports draw through the quick path, so it is held to the exact one:
+    /// over scales and opacities, soft edges included, no channel is more
+    /// than two levels out.
+    #[test]
+    fn the_quick_path_blends_in_light_as_the_exact_one_does() {
+        let under = gradient(192, 108);
+        let mut over = gradient(192, 108);
+        for (i, pixel) in over.pixels_mut().chunks_exact_mut(4).enumerate() {
+            pixel.swap(0, 2);
+            // A soft edge down one side.
+            if i % 192 < 64 {
+                pixel[3] = (i % 192 * 4) as u8;
+            }
+        }
+        for (w, h) in [(96, 54), (192, 108), (320, 180)] {
+            for opacity in [0.02, 0.25, 0.5, 0.77, 1.0] {
+                let layers = || {
+                    vec![
+                        layer_of(under.clone(), 1.0),
+                        layer_of(over.clone(), opacity),
+                    ]
+                };
+                let (mean, worst) =
+                    difference(&drawn(w, h, layers(), true), &drawn(w, h, layers(), false));
+                assert!(
+                    mean < 0.3 && worst <= 2,
+                    "{w}x{h} at {opacity}: mean {mean}, worst {worst}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -1441,7 +1529,7 @@ mod encoding_tests {
         let quick = render_in_bands_with(&plan, 4, true);
         let exact = render_in_bands_with(&plan, 4, false);
         let (mean, _) = difference(&quick, &exact);
-        assert!(mean < 6.0, "{mean}");
+        assert!(mean < 0.5, "{mean}");
         assert_eq!(quick.pixels().len(), exact.pixels().len());
     }
 

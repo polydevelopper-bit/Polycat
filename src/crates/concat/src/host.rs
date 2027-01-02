@@ -717,68 +717,30 @@ pub fn image_at(path: &std::path::Path) -> Option<slint::Image> {
     slint::Image::load_from_path(path).ok()
 }
 
-/// A filmstrip restored from the project's artwork cache.
-pub struct CachedStrip {
-    /// The strip image.
-    pub image: slint::Image,
-    /// How many frames the picture holds.
-    pub frames: u32,
-    /// One frame's width in the picture's pixels.
-    pub frame_width: u32,
-    /// The picture's height in pixels.
-    pub height: u32,
+/// A picture from the project's artwork cache, decoded on the caller's
+/// thread - a worker's: a cold disk makes this slow, and on the window's
+/// thread it froze a project's first open.
+fn cached_frame(path: &std::path::Path) -> Option<concat_core::frame::Frame> {
+    let bytes = std::fs::read(path).ok()?;
+    let rgba = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)
+        .ok()?
+        .into_rgba8();
+    concat_core::frame::Frame::from_rgba(rgba.width(), rgba.height(), rgba.into_raw())
 }
 
-/// Artwork restored from the project's cache.
-pub struct CachedMediaArt {
-    /// Cached thumbnail, when present.
-    pub thumbnail: Option<slint::Image>,
-    /// Cached filmstrip, when present.
-    pub strip: Option<CachedStrip>,
-}
-
-/// Loads a media item's thumbnail and filmstrip from the project's JPEG cache.
-///
-/// The cache key includes the media id plus the source file's size and mtime,
-/// so replacing a file with the same project media id naturally misses and
-/// regenerates fresh artwork.
-pub fn cached_media_art(project: &str, id: &str, path: &str, kind: MediaKind) -> CachedMediaArt {
-    if kind == MediaKind::Audio {
-        return CachedMediaArt {
-            thumbnail: None,
-            strip: None,
-        };
-    }
-
-    let dir = art_cache_dir(project);
-    let stem = art_cache_stem(id, path);
-
-    let thumbnail = image_at(&dir.join(format!("{stem}.thumb.jpg")));
-
-    let strip = std::fs::read_dir(&dir).ok().and_then(|entries| {
-        let prefix = format!("{stem}.strip.");
-        entries.filter_map(Result::ok).find_map(|entry| {
+/// The cached strip whose file name starts with `prefix`, and how many
+/// frames it holds. The rest of the name is `frames.width.height.jpg`.
+fn cached_strip(dir: &std::path::Path, prefix: &str) -> Option<(concat_core::frame::Frame, u32)> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .find_map(|entry| {
             let name = entry.file_name();
             let name = name.to_str()?;
-            let rest = name.strip_prefix(&prefix)?.strip_suffix(".jpg")?;
-            let mut parts = rest.split('.');
-            let frames: u32 = parts.next()?.parse().ok()?;
-            let frame_width: u32 = parts.next()?.parse().ok()?;
-            let height: u32 = parts.next()?.parse().ok()?;
-            if parts.next().is_some() {
-                return None;
-            }
-            let image = image_at(&entry.path())?;
-            Some(CachedStrip {
-                image,
-                frames,
-                frame_width,
-                height,
-            })
+            let rest = name.strip_prefix(prefix)?.strip_suffix(".jpg")?;
+            let frames: u32 = rest.split('.').next()?.parse().ok()?;
+            Some((cached_frame(&entry.path())?, frames))
         })
-    });
-
-    CachedMediaArt { thumbnail, strip }
 }
 
 fn art_cache_dir(project: &str) -> std::path::PathBuf {
@@ -863,46 +825,6 @@ fn save_frame_jpeg(
     Ok(())
 }
 
-/// A filmstrip of one stretch of a media item, restored from the cache.
-///
-/// The stretches are cells on a grid over the footage: at `level` k a cell
-/// spans 1/2^k of it, and cell `j` starts at j/2^(k+1), so cells overlap by
-/// half and any cut no longer than half a cell fits wholly in one. See
-/// [`strip_window`].
-pub fn cached_window_art(
-    project: &str,
-    id: &str,
-    path: &str,
-    level: u32,
-    cell: u32,
-) -> Option<CachedStrip> {
-    let dir = art_cache_dir(project);
-    let stem = art_cache_stem(id, path);
-    let prefix = format!("{stem}.win.{level}.{cell}.");
-    std::fs::read_dir(&dir)
-        .ok()?
-        .filter_map(Result::ok)
-        .find_map(|entry| {
-            let name = entry.file_name();
-            let name = name.to_str()?;
-            let rest = name.strip_prefix(&prefix)?.strip_suffix(".jpg")?;
-            let mut parts = rest.split('.');
-            let frames: u32 = parts.next()?.parse().ok()?;
-            let frame_width: u32 = parts.next()?.parse().ok()?;
-            let height: u32 = parts.next()?.parse().ok()?;
-            if parts.next().is_some() {
-                return None;
-            }
-            let image = image_at(&entry.path())?;
-            Some(CachedStrip {
-                image,
-                frames,
-                frame_width,
-                height,
-            })
-        })
-}
-
 fn save_window_art_cache(
     project: &str,
     id: &str,
@@ -936,6 +858,10 @@ pub struct WindowArt {
     pub strip: Option<(concat_core::frame::Frame, u32)>,
 }
 
+/// The stretches are cells on a grid over the footage: at `level` k a cell
+/// spans 1/2^k of it, and cell `j` starts at j/2^(k+1), so cells overlap by
+/// half and any cut no longer than half a cell fits wholly in one.
+///
 /// Samples the frames of one cell of a media item - see [`strip_window`] -
 /// and writes them to the project's artwork cache beside the file's own.
 pub fn window_art(
@@ -945,10 +871,25 @@ pub fn window_art(
     level: u32,
     cell: u32,
     duration: f64,
+    range: Option<concat_media::ColorRange>,
 ) -> WindowArt {
+    let prefix = format!("{}.win.{level}.{cell}.", art_cache_stem(&id, &path));
+    if let Some(strip) = cached_strip(&art_cache_dir(&project), &prefix) {
+        return WindowArt {
+            id,
+            level,
+            cell,
+            strip: Some(strip),
+        };
+    }
     let from = window_start(level, cell) * duration;
     let to = from + window_span(level) * duration;
-    let strip = media::filmstrip_between(&path, from, to, STRIP_FRAMES, STRIP_HEIGHT)
+    // Off the scrub copy where there is one, as the whole-file strip is:
+    // its pictures come out about nine times as fast.
+    let source = concat_host::proxy::existing(std::path::Path::new(&project), &path, range)
+        .map(|proxy| proxy.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.clone());
+    let strip = media::filmstrip_between(&source, from, to, STRIP_FRAMES, STRIP_HEIGHT)
         .ok()
         .map(|frame| (frame, STRIP_FRAMES));
     if let Some((frame, frames)) = &strip {
@@ -1033,6 +974,17 @@ pub fn media_poster(
     duration: Option<f64>,
     project: String,
 ) -> MediaPoster {
+    let saved = art_cache_dir(&project).join(format!("{}.thumb.jpg", art_cache_stem(&id, &path)));
+    if matches!(kind, MediaKind::Video | MediaKind::Image)
+        && let Some(thumbnail) = cached_frame(&saved)
+    {
+        let strip = (kind == MediaKind::Image).then(|| (thumbnail.clone(), 1));
+        return MediaPoster {
+            id,
+            thumbnail: Some(thumbnail),
+            strip,
+        };
+    }
     let thumbnail = match kind {
         MediaKind::Video | MediaKind::Image => {
             media::card_still(&path, poster_instant(&kind, duration), POSTER_WIDTH).ok()
@@ -1088,6 +1040,15 @@ pub fn media_strip(
     project: String,
     range: Option<concat_media::ColorRange>,
 ) -> MediaArt {
+    let prefix = format!("{}.strip.", art_cache_stem(&id, &path));
+    if let Some(strip) = cached_strip(&art_cache_dir(&project), &prefix) {
+        return MediaArt {
+            id,
+            stream: None,
+            peaks: None,
+            strip: Some(strip),
+        };
+    }
     // The filmstrip reads the proxy where the file has one: the tiles are
     // small, and a 4K file's frames cost more than they show.
     let strip_source = concat_host::proxy::existing(std::path::Path::new(&project), &path, range)

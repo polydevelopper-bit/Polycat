@@ -429,6 +429,7 @@ impl Reader {
         still: bool,
         index: i64,
         keyframes: bool,
+        exact: bool,
     ) -> Result<Self> {
         // Unpaced, so every source frame comes out with its own timestamp
         // and the index is read from that; a seek lands on the keyframe at
@@ -445,6 +446,9 @@ impl Reader {
             .in_range(range)
             .deep(deep)
             .threaded(reader_threads());
+        if exact {
+            options = options.exactly();
+        }
         if keyframes {
             options = options.nearest_keyframes();
         }
@@ -721,6 +725,8 @@ pub struct ReaderPool {
     /// How many readers each way of decoding opened; see
     /// [`ReaderPool::readers_opened`].
     ways: Mutex<std::collections::BTreeMap<String, u64>>,
+    /// Readers convert exactly; see [`ReaderPool::exact`].
+    exact: bool,
 }
 
 /// How long a scrub may wait for the exact frame before it is shown the
@@ -824,7 +830,16 @@ impl ReaderPool {
             pace: Mutex::new(HashMap::new()),
             counters: Counters::default(),
             ways: Mutex::new(std::collections::BTreeMap::new()),
+            exact: false,
         }
+    }
+
+    /// A pool whose readers convert exactly, for an export: see
+    /// [`DecodeOptions::exact`]. Set before the first frame is asked for;
+    /// frames already cached are not read again.
+    pub fn exact(mut self) -> Self {
+        self.exact = true;
+        self
     }
 
     /// 512 MB of frames, eight warm readers - enough for a busy timeline.
@@ -1765,6 +1780,7 @@ impl ReaderPool {
             facts.still,
             target,
             keyframes,
+            self.exact,
         )?;
         if let Ok(mut ways) = self.ways.lock() {
             let decoder = &reader.decoder;

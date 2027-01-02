@@ -106,10 +106,10 @@ use crate::format::{
 };
 use crate::grading;
 use crate::host::{
-    CachedStrip, Host, MediaArt, MediaPoster, WindowArt, cached_media_art, cached_window_art,
-    image_at, image_of, media_peaks, media_poster, media_strip, on_ui_in_project, spawn, spawn_art,
-    spawn_in_project, spawn_long, spawn_long_in_project, spawn_poster, spawn_strip, spawn_wave,
-    strip_window, window_art, window_span, window_start,
+    Host, MediaArt, MediaPoster, WindowArt, image_at, image_of, media_peaks, media_poster,
+    media_strip, on_ui_in_project, spawn, spawn_art, spawn_in_project, spawn_long,
+    spawn_long_in_project, spawn_poster, spawn_strip, spawn_wave, strip_window, window_art,
+    window_span, window_start,
 };
 use crate::i18n::{self, t, tf};
 use crate::keymap;
@@ -226,17 +226,6 @@ impl EnhancePreview {
     }
 }
 
-impl From<CachedStrip> for Strip {
-    fn from(strip: CachedStrip) -> Self {
-        Self {
-            image: strip.image,
-            frames: strip.frames as i32,
-            frame_width: strip.frame_width as i32,
-            height: strip.height as i32,
-        }
-    }
-}
-
 impl Strip {
     /// A decoded strip of `frames` frames.
     fn of(frame: &concat_core::frame::Frame, frames: u32) -> Self {
@@ -275,8 +264,12 @@ pub const EXPORT_SHORT_SIDES: [u32; 4] = [2160, 1440, 1080, 720];
 /// to a corner. Four panes across less than this is four slivers.
 pub const COMPACT_WIDTH: f32 = 860.0;
 /// The quality an export's encoder falls back on were it given no
-/// bitrate: the export sheet always gives one.
+/// bitrate: the export sheet gives one wherever it asks for a bitrate.
 pub(crate) const EXPORT_CRF: u8 = 20;
+/// The constant quality an H.264 export is written at when no bitrate has
+/// been typed: on footage like the owner's it is past what the eye can
+/// tell from the frames that went in.
+pub(crate) const EXPORT_QUALITY_CRF: u8 = 16;
 pub(crate) const AUDIO_BPS: f32 = 192_000.0;
 
 /// The frame shapes the launch screen offers, as the ratio behind each

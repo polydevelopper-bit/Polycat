@@ -2,7 +2,7 @@
 
 A personal video editor for one low-end PC: a fork of [Concat](https://github.com/jub0t/Concat) 0.2.14 (Rust + Slint), rebuilt to run on **Windows 8.1** and tuned for speed over preview quality. Repo: <https://github.com/polydevelopper-bit/Polycat>.
 
-**Read this file first.** It is the handover: goal, constraints, what was changed and why, what is verified, and what is open. Last updated: 30 December 2026.
+**Read this file first.** It is the handover: goal, constraints, what was changed and why, what is verified, and what is open. Last updated: 2 January 2027.
 
 ---
 
@@ -28,7 +28,7 @@ Upgrading hardware is not an option.
 
 - A CI build takes about an hour. **Batch many fixes and features into each build.**
 - **Before every build, add new measurements to the benchmark** so each build returns new data.
-- In the assistant's sandbox run only quick checks and compiles; leave long compiles to GitHub Actions.
+- **Never compile or build in the assistant's sandbox** (owner, 1 January 2027: it takes far too long). Parse-check with `rustfmt --edition 2024` only; GitHub Actions compiles and builds. Say what that leaves untested.
 - Use the logs and benchmark reports to decide what to optimize.
 - **Never remove essential editor features** (thumbnails, waveforms) to gain speed.
 - Changes are applied from the browser (GitHub "Upload files"), so deliver changed files as a zip that keeps repo paths.
@@ -71,10 +71,11 @@ Paths are under `src/crates/`.
 | File | Role |
 |---|---|
 | `src/reference.rs` | CPU compositor. Added: CPU effects and treatments, opaque-copy shortcut, faster exact encoding, transition shapes/fallbacks |
-| `src/reference/fast.rs` | **Quick path** (on for win7): integer bilinear scaling and blending in *stored* (gamma) space, about 5–7× faster. Rotated, masked or transitioning layers use the exact linear-light path |
+| `src/reference/fast.rs` | **Quick path** (on for win7, exports included): integer bilinear scaling, and blending **in light** through a per-opacity table, within 2 levels of the exact path. Rotated, masked or transitioning layers use the exact path |
+| `src/shaders/blur.rs` | `soften` / `halation` worked out once per picture (14 looks). Exact in exports; previews read whole pixels only |
 | `src/kernels.rs` | Hand-written CPU effects (LUT-baked colour, blur, vignette, glitch and others). Faster than the translated shaders for the same names |
-| `src/shaders/mod.rs`, `rt.rs` | Runs **every** package shader on the CPU: all effects, filters and transitions. Colour-only shaders are auto-detected and baked to a LUT. In preview (≤480 px) heavy shaders run at half size |
-| `src/shaders/gen.rs` | **Generated, about 25k lines. Do not edit or read it** |
+| `src/shaders/mod.rs`, `rt.rs` | Runs **every** package shader on the CPU: all effects, filters and transitions. Colour-only shaders are auto-detected and baked to a LUT. In preview (≤480 px) heavy shaders run at half size, never in an export. `concat.clock-wipe` is hand-written (same picture) |
+| `src/shaders/gen.rs` | **Generated, about 25k lines. Do not edit or read it.** One exception, by script: the `blur::gather` early returns in the `soften` and `halation` functions, which `generate.rs` now also writes |
 | `src/shaders/generate.rs` | Translator (naga IR → Rust). After changing any `concat-effects/packages/*`: `cargo test -p concat-render translate_shaders -- --ignored`. If `gen.rs` does not compile, replace it with an empty stub first |
 
 ### Other crates
@@ -82,7 +83,9 @@ Paths are under `src/crates/`.
 |---|---|
 | `concat-effects/src/catalogue.rs` | Upstream bug fixed: transitions now carry their `xfade` shape to the CPU |
 | `concat-media/src/hardware.rs` | 8-bit H.264 may use the video chip; `hw-h264.txt` next to the exe (`on`/`off`, written by the benchmark) decides |
-| `concat-media/src/encode.rs` | x264 first on win7, `veryfast` with the user's quality settings |
+| `concat-media/src/encode.rs` | x264 first on win7, always preset `superfast`. H.264 is 8-bit only. `create_like` writes the footage's own colour tags |
+| `concat-media/src/decode.rs` (`exact`) | Exports convert to RGB with full chroma and accurate rounding |
+| `concat-speech/src/tinyasr.rs` | Built-in TinyASR (en es it pt) and downloads for Arabic and French+German |
 | `concat-media/src/decode.rs` | `rough` option (skip deblocking) for scrub copies |
 | `concat-export/src/lib.rs` | Exports fall back to the CPU on win7 with no GPU; clearer error text |
 | `concat-host/src/proxy.rs` | Scrub copies: long side 640, one thread, lowest priority |
@@ -147,28 +150,34 @@ Lessons: a "lite" mode that hides features was rejected. An integer GPU path wit
 
 ## 7. Status
 
-**Latest delivery, not yet confirmed built:** `Polycat-bench-tinyasr.zip`. It is applied if `src/crates/concat-bench/src/candidates.rs` exists.
-- Fit, zoom and Snap sit at the right of the timeline toolbar.
-- **TinyASR** captions built in (`concat-speech/src/tinyasr.rs`, source in `src/patches/tinyasr`, models downloaded by CI into `models/tinyasr`). Listed first, so it is the default when no model was chosen. `en es it pt` only; "auto" means English.
-- Benchmark: new `CANDIDATE` lines. **Nothing in the engine changed**; implement only what measures faster on the target PC and looks right.
-- Project open logs `project: open steps: ...`.
-- CI builds libdav1d (warns and carries on if that fails).
+**Latest delivery, not yet built by CI:** `Polycat-delivery-2027-01-02.zip`. It is applied if `src/crates/concat-render/src/shaders/blur.rs` exists.
 
-**Waiting on owner:** benchmark report and log from that build (open the slow project once).
+*Export (owner: quality is never traded for speed)*
+- The poor colours and quality had three causes: the file was 10-bit H.264 (High 10, which many players cannot show), x264 ran `ultrafast`, and the fast YUV→RGB conversion darkened everything by about a level.
+- Now 8-bit only, `superfast`, CRF 16 when no bitrate is typed (a typed bitrate is honoured), exact conversion, and the footage's colour matrix is kept (the owner's footage is BT.601).
+- Measured on the owner's `original.mp4` through the real export code: luma 55.8 dB against 48.9 dB for the file the owner sent, slightly smaller. Encoding takes about twice as long as `ultrafast`. The size shown before exporting is now a rough estimate.
 
-**From the 30 December log and report (commit c040ac953030)**
-- Opening a 4-track, 4-clip project held the window 1.71 s, so the freeze is not only project size.
-- About 30 effects cost 63 ms or more halved; 14 use the 5x5 blurs `soften` / `halation`.
+*Captions*: TinyASR Arabic and French+German download in Settings > Transcriber (pinned upstream commit, SHA-256 checked). "Auto-detect" on French+German tries both on the first 30 s.
 
-**First results on a development machine** (x86-64 Xeon, not the target; decide on the owner's report):
-- 5x5 blur in two passes: 9-11x faster kernel, same picture (at most 1 level).
-- Clock wipe from a kept mask: 20x, soft edge differs.
-- SSE4.1 blend, grade, halve: about 3x, identical.
-- Rotation in whole numbers: 3-5x, small mean difference, hard edges differ.
-- Quarter-size looks: 3.5x, visibly different for some (vhs, film).
+*Bugs*
+- **Black monitor until restart:** a frame asked for before a project closed was dropped, and `busy` stayed set. Flags are now cleared on open and close, and a frame out for 10 s is given up.
+- **Play stops after a few seconds:** the playhead follows the audio device's clock, and the log shows it standing still. Why the device stopped is not known. The clock now goes on by itself after 1.5 s and the stream is rebuilt (`audio: the clock stopped while playing` in the log).
+- The log's "1415 skipped" were seeks, not dropped frames. Counted as `jumps` now. Real Quarter playback in that log was 22–29 fps.
+
+*Speed*
+- Two-pass blur (trial: 12–14×, same picture; the trial was a stand-in, so measure again).
+- Clock wipe (trial 35×; this one gives the shader's picture).
+- SSSE3 for the whole-frame mix in crossfades and partial effects. The trial's other loops have no counterpart in the engine (video blending and colour are table lookups).
+- 1080p buffers recycled. Paused monitor frames kept (16–64 MB by free memory, 30 s).
+- Zoomed filmstrips read the scrub copy.
+- Project open: saved thumbnails and strips are read on workers, not the window thread; `media art asked` logs its parts when over 100 ms. The cause of the freeze is not proven.
+- Not done: integer rotation (some pixels differ by 255), quarter-size looks (visibly different), a lower thread cap, Direct3D 11.
+
+**What was tested.** Compiled and tested on Linux before the owner stopped sandbox compiling: `concat-media` (175 pass; 8 fail the same way unchanged code does there), `concat-render` (148 pass, before the blur, clock wipe, mix and buffer changes), `concat-export` (58 pass; 1 expects the CPU to be unable to draw an effect it now draws), TinyASR download and transcription end to end. **Never compiled:** the whole `concat` app crate, the benchmark, and everything under *Bugs* and *Speed* except the quick path. Tests added with those have not run (CI only builds).
+
+**Waiting on owner:** CI result (paste the errors if it fails), then a benchmark report and a log with one export.
 
 **Open issues**
-- Opening a project freezes the window (4-6 s on a big one).
 - Transition tracks leave an empty thin row (the engine keeps transitions on their own track).
 - Camtasia spec not done: green/red range handles and range delete, track names, drag above the top track to make one (unchecked). Spec: follow behaviour, use own icons and colours.
 - Effect/filter thumbnails on the shelf are blank (no GPU to draw them).
@@ -177,9 +186,9 @@ Lessons: a "lite" mode that hides features was rejected. An integer GPU path wit
 - Some log text still says effects are left out of previews; it is out of date.
 
 **Next**
-1. Read the new report; implement the winning candidates.
-2. Fix the project-open freeze from the step timings.
-3. Features (tracking, better captions, 3D screen tilt, ...), after optimisation.
+1. Read the new report: heavy looks at export size, exact decode and encode cost.
+2. Direct3D 11 for heavy looks only if they are still too slow (trial: 21–69× on a stand-in).
+3. Features (tracking, better captions, 3D screen tilt, ...).
 
 ---
 
@@ -187,7 +196,7 @@ Lessons: a "lite" mode that hides features was rejected. An integer GPU path wit
 
 - **Logs and reports:** `%LOCALAPPDATA%\app.concat.editor\logs` (Settings > About > folder icon). Set Settings > General > Log level to Everything.
 - **Benchmark:** Settings > Version > Run benchmark (about 10 minutes, close other programs and projects). It self-tests effects, transitions, audio effects, codecs and export, and times compositing, effects, decode, seeks, stacked layers, the whole preview path, thumbnails and disk, then tries candidate optimisations (Direct3D 11 with copy back, two-pass blur, quarter-size looks, SSE4.1, threads, memory, caches, D3D11VA/DXVA2, AV1, export stages, TinyASR).
-- **Log lines to read:** `project: open steps`, `monitor:` (preview fps, read vs draw), `window: late` (UI stalls), `held the window's thread`, `held a frame worker`, the `playback` summary (shown/skipped).
+- **Log lines to read:** `project: open steps`, `monitor:` (preview fps, read vs draw), `window: late` (UI stalls), `held the window's thread`, `held a frame worker`, the `playback` summary (shown/skipped/jumps), `media art asked in`, `audio: the clock stopped`, `monitor: a frame asked for never came back`.
 - **Variables:** `CONCAT_GPU=software` (draw window on CPU) or `gpu`; `CONCAT_HW_H264=1|0`. About > Renderer should read `OpenGL (FemtoVG)`.
 
 ## 9. Testing without the target PC

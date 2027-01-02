@@ -59,6 +59,84 @@ pub struct FrameSpec {
     pub nearest: bool,
 }
 
+/// How long a kept monitor frame is trusted. A file can change under an
+/// unchanged cut - a cutout's mask being painted - and this bounds how
+/// long the old picture could be shown.
+const KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Which frame of the kept plan: the instant's bits, and whether it was
+/// read from proxies.
+type KeptKey = (u64, bool);
+
+/// Paused monitor frames already drawn, so that stepping back to one shows
+/// it at once instead of reading and drawing it again. They are of one plan
+/// - one cut at one size - and all go when that changes.
+#[derive(Default)]
+struct Kept {
+    plan: Option<Arc<concat_export::PreviewPlan>>,
+    frames: std::collections::VecDeque<(KeptKey, std::time::Instant, Arc<Vec<u8>>)>,
+    bytes: usize,
+}
+
+impl Kept {
+    fn of(&mut self, plan: &Arc<concat_export::PreviewPlan>) {
+        if !self
+            .plan
+            .as_ref()
+            .is_some_and(|held| Arc::ptr_eq(held, plan))
+        {
+            *self = Kept {
+                plan: Some(Arc::clone(plan)),
+                ..Kept::default()
+            };
+        }
+    }
+
+    fn get(&mut self, key: KeptKey) -> Option<Arc<Vec<u8>>> {
+        // Oldest first, so the stale ones are all at the front.
+        while self
+            .frames
+            .front()
+            .is_some_and(|(_, made, _)| made.elapsed() > KEPT_FOR)
+        {
+            self.drop_oldest();
+        }
+        self.frames
+            .iter()
+            .find(|(held, _, _)| *held == key)
+            .map(|(_, _, pixels)| Arc::clone(pixels))
+    }
+
+    fn put(&mut self, key: KeptKey, pixels: &[u8], budget: usize) {
+        if pixels.len() > budget {
+            return;
+        }
+        while self.bytes + pixels.len() > budget {
+            self.drop_oldest();
+        }
+        self.bytes += pixels.len();
+        self.frames
+            .push_back((key, std::time::Instant::now(), Arc::new(pixels.to_vec())));
+    }
+
+    fn drop_oldest(&mut self) {
+        match self.frames.pop_front() {
+            Some((_, _, pixels)) => self.bytes -= pixels.len(),
+            None => self.bytes = 0,
+        }
+    }
+}
+
+/// What the kept frames may hold: a thirty-second of the memory free now,
+/// between 16 and 64 MB - about thirty frames to a hundred and twenty at
+/// quarter size.
+fn kept_budget() -> usize {
+    const MB: u64 = 1024 * 1024;
+    let bytes =
+        crate::memory::available().map_or(32 * MB, |free| (free / 32).clamp(16 * MB, 64 * MB));
+    usize::try_from(bytes).unwrap_or(0)
+}
+
 /// The reader pool behind the monitor, shareable across threads.
 #[derive(Clone)]
 pub struct Monitor {
@@ -70,6 +148,8 @@ pub struct Monitor {
     /// The files a coming cut leads into that playback has already sent
     /// to be opened early, so each is opened once and not once a frame.
     early: Arc<Mutex<Vec<PathBuf>>>,
+    /// Paused frames drawn lately; see [`Kept`].
+    kept: Arc<Mutex<Kept>>,
     #[cfg(feature = "gpu")]
     gpu: Option<Arc<Mutex<concat_render::WgpuCompositor>>>,
 }
@@ -102,6 +182,7 @@ impl Monitor {
             pool: Arc::clone(crate::scheduler().pool()),
             plan: Arc::new(Mutex::new(None)),
             early: Arc::new(Mutex::new(Vec::new())),
+            kept: Arc::new(Mutex::new(Kept::default())),
             #[cfg(feature = "gpu")]
             gpu: None,
         }
@@ -125,6 +206,7 @@ impl Monitor {
             pool: Arc::clone(crate::scheduler().pool()),
             plan: Arc::new(Mutex::new(None)),
             early: Arc::new(Mutex::new(Vec::new())),
+            kept: Arc::new(Mutex::new(Kept::default())),
             gpu: Some(Arc::new(Mutex::new(
                 concat_render::WgpuCompositor::with_device(device, queue)
                     .watching(lost)
@@ -286,6 +368,16 @@ impl Monitor {
             .ok_or_else(|| "the GPU device was lost".to_owned())
     }
 
+    /// The kept frames, emptied first if they are of another plan.
+    fn kept_for(&self, plan: &Arc<concat_export::PreviewPlan>) -> std::sync::MutexGuard<'_, Kept> {
+        let mut kept = self
+            .kept
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        kept.of(plan);
+        kept
+    }
+
     /// The plan for this clip list at this size and rate: the kept one
     /// when it was built for the same list - the same allocation, or an
     /// equal one - and a fresh one otherwise, kept in its place.
@@ -358,7 +450,20 @@ impl Monitor {
         settings: &DocumentSettings,
         spec: FrameSpec,
     ) -> Result<(Vec<u8>, bool), String> {
-        self.pixels_of(clips, settings, spec, false)
+        if spec.moving {
+            return self.pixels_of(clips, settings, spec, false);
+        }
+        let plan = self.plan_for(Arc::clone(&clips), settings, spec);
+        let key = (spec.time.to_bits(), spec.proxy);
+        if let Some(pixels) = self.kept_for(&plan).get(key) {
+            return Ok((pixels.to_vec(), true));
+        }
+        let (pixels, exact) = self.pixels_of(clips, settings, spec, false)?;
+        // Only the exact picture is worth showing again.
+        if exact {
+            self.kept_for(&plan).put(key, &pixels, kept_budget());
+        }
+        Ok((pixels, exact))
     }
 
     /// Whether [`Monitor::frame_pixels`] draws on the CPU: slower, and
@@ -565,6 +670,10 @@ impl Monitor {
     /// closes.
     pub fn clear(&self) {
         self.pool.clear();
+        *self
+            .kept
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Kept::default();
         *self
             .plan
             .lock()

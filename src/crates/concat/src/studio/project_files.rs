@@ -237,8 +237,9 @@ impl Studio {
                 self.sync_audio();
                 laps.mark("audio");
                 self.request_media_art();
+                laps.mark("media art asked");
                 self.request_preview();
-                laps.mark("media art and preview asked");
+                laps.mark("preview asked");
                 self.ensure_cutouts();
                 self.ensure_stabilizers();
                 self.ensure_voices();

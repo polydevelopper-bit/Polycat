@@ -544,6 +544,11 @@ struct Shared {
     /// voiceover takes the picture without the timeline's sound, so the
     /// speakers do not bleed into the microphone.
     muted: AtomicBool,
+    /// When the stored position last moved forward, in microseconds since
+    /// `epoch`: how a device that has stopped is told; see [`STALL`].
+    moved_micros: AtomicI64,
+    /// Buffers the device has asked for, for the log when it stops.
+    callbacks: AtomicU64,
     /// The loudest sample each side has sent the speakers since the meters
     /// last looked, before the hard limit, as f32 bits: what the VU meters
     /// show. Above 1.0 is a mix that clipped.
@@ -555,6 +560,13 @@ struct Shared {
 /// comes every buffer, ten milliseconds or so; one that has not come in a
 /// tenth of a second is a stalled device, and the clock waits for it.
 const COAST: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// How long the clock may stand still under a device while playing before
+/// the device is taken to have stopped: the wall moves the clock from then,
+/// and the stream is built again. Play holds the clock for under half a
+/// second while the sound reaches the speakers; this is well past that.
+/// Without it a stopped device stopped the playhead until a restart.
+const STALL: std::time::Duration = std::time::Duration::from_millis(1500);
 
 /// The most the speakers are taken to run behind the mix: Bluetooth's
 /// quarter second and some. A device that says more is not believed.
@@ -569,6 +581,8 @@ impl Shared {
             playing: AtomicBool::new(false),
             driven: AtomicBool::new(false),
             muted: AtomicBool::new(false),
+            moved_micros: AtomicI64::new(0),
+            callbacks: AtomicU64::new(0),
             peak_left: AtomicU32::new(0),
             peak_right: AtomicU32::new(0),
         }
@@ -580,6 +594,10 @@ impl Shared {
     /// sound rather than stepping back to meet it.
     fn stamp_heard(&self, heard: f64, floor: f64) {
         let position = (heard.max(floor).max(0.0) * 1_000_000.0) as u64;
+        if position > self.position_micros.load(Ordering::Relaxed) {
+            self.moved_micros
+                .store(self.now_micros(), Ordering::Relaxed);
+        }
         self.position_micros.store(position, Ordering::Relaxed);
         self.origin_micros.store(
             self.now_micros() - (heard * 1_000_000.0) as i64,
@@ -589,10 +607,33 @@ impl Shared {
 
     /// Lands the clock at `seconds`, now.
     fn stamp(&self, seconds: f64) {
+        self.moved_micros
+            .store(self.now_micros(), Ordering::Relaxed);
         let position = (seconds.max(0.0) * 1_000_000.0) as u64;
         self.position_micros.store(position, Ordering::Relaxed);
         self.origin_micros
             .store(self.now_micros() - position as i64, Ordering::Relaxed);
+    }
+
+    /// How long the stored position has stood.
+    fn still(&self) -> std::time::Duration {
+        let since = self.now_micros() - self.moved_micros.load(Ordering::Relaxed);
+        std::time::Duration::from_micros(since.max(0) as u64)
+    }
+
+    /// Whether a device is meant to be moving the clock and has stopped.
+    fn stalled(&self) -> bool {
+        self.playing.load(Ordering::Relaxed)
+            && self.driven.load(Ordering::Relaxed)
+            && self.still() > STALL
+    }
+
+    /// Takes the clock off a device that stopped, from where it is shown,
+    /// so the playhead neither jumps nor steps back.
+    fn take_over(&self) {
+        let at = self.position_now();
+        self.stamp(at);
+        self.driven.store(false, Ordering::Relaxed);
     }
 
     fn now_micros(&self) -> i64 {
@@ -629,6 +670,11 @@ impl Shared {
             (self.now_micros() - self.origin_micros.load(Ordering::Relaxed)) as f64 / 1_000_000.0;
         if !self.driven.load(Ordering::Relaxed) {
             return run_on.max(position);
+        }
+        // Stopped for longer than a hiccup: on from where it waited.
+        let still = self.still();
+        if still > STALL {
+            return position + COAST.as_secs_f64() + (still - STALL).as_secs_f64();
         }
         run_on.clamp(position, position + COAST.as_secs_f64())
     }
@@ -1571,8 +1617,18 @@ fn supervise_stream(
                 // in system settings).
                 let failed = stream.failed;
                 let _stream = stream.stream;
+                let mut asked = shared.callbacks.load(Ordering::Relaxed);
                 loop {
                     std::thread::sleep(std::time::Duration::from_millis(1000));
+                    let now = shared.callbacks.load(Ordering::Relaxed);
+                    let since = now.wrapping_sub(std::mem::replace(&mut asked, now));
+                    if shared.stalled() {
+                        log::warn!(
+                            "audio: the clock stopped while playing; the device asked for {since} buffers in the last second - building the stream again"
+                        );
+                        shared.take_over();
+                        break;
+                    }
                     if failed.load(Ordering::Relaxed) {
                         report(
                             events.as_ref(),
@@ -1709,6 +1765,7 @@ where
         .build_output_stream(
             *config,
             move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
+                shared.callbacks.fetch_add(1, Ordering::Relaxed);
                 let mut sought = false;
                 // try_lock, not lock: the audio callback must never block.
                 // Contention only exists while the supervisor swaps streams,
@@ -1852,7 +1909,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{COAST, Shared, sweep_plan, wav_data_range};
+    use super::{COAST, STALL, Shared, sweep_plan, wav_data_range};
     use std::sync::atomic::Ordering;
 
     /// A machine with no speakers, a remote desktop, headphones unplugged:
@@ -1947,6 +2004,29 @@ mod tests {
         assert!(
             (5.01..=5.01 + COAST.as_secs_f64()).contains(&between),
             "{between}"
+        );
+    }
+
+    /// A device that stops calling back while playing: after [`STALL`] the
+    /// wall has the clock, which goes on from where it waited, and taking
+    /// it over from the device moves nothing.
+    #[test]
+    fn a_stopped_device_does_not_stop_the_clock() {
+        let shared = Shared::new();
+        shared.driven.store(true, Ordering::Relaxed);
+        shared.playing.store(true, Ordering::Relaxed);
+        shared.stamp(5.0);
+        assert!(!shared.stalled());
+        std::thread::sleep(STALL + std::time::Duration::from_millis(100));
+        assert!(shared.stalled());
+        let moved = shared.position_now();
+        assert!(moved > 5.0 + COAST.as_secs_f64() + 0.09, "{moved}");
+        shared.take_over();
+        assert!(!shared.stalled());
+        let after = shared.position_now();
+        assert!(
+            (moved..moved + 0.05).contains(&after),
+            "{moved} then {after}"
         );
     }
 

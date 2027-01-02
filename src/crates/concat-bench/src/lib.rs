@@ -144,6 +144,7 @@ pub fn run(options: &Options, progress: Box<dyn FnMut(&str)>) -> String {
     system::video_chip(&mut report);
     system::av1(&mut report);
     system::export_stages(&mut report);
+    system::export_looks(&mut report);
     system::loading(&mut report);
     system::captions(&mut report);
     report.head("end");

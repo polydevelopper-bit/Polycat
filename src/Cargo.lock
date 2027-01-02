@@ -1477,6 +1477,7 @@ dependencies = [
  "concat-media",
  "concat-vision",
  "concat-worker",
+ "flate2",
  "log",
  "ort",
  "realfft",

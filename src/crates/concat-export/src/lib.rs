@@ -54,7 +54,9 @@ use concat_doc::model::{Cutout, VoiceKind};
 use concat_effects::AppliedFilter;
 use concat_effects::Catalogue;
 use concat_media::audio::{self, AudioClip};
-use concat_media::{DecodeOptions, EncodeOptions, Encoder, FrameSink, RateMode, VideoCodec};
+use concat_media::{
+    DecodeOptions, EncodeOptions, Encoder, FrameSink, RateMode, SourceColour, VideoCodec,
+};
 use concat_render::{
     Compositor, CpuCompositor, Drawn, FramePlan, PlannedLayer, PlannedTreatment, Transition,
     WgpuCompositor, plan_frame,
@@ -1959,6 +1961,33 @@ fn drawn_on<T>(
     Ok(made)
 }
 
+/// The colour an SDR file is written in: the footage's own where the video
+/// on the timeline agrees on one - weighed by how long each kind is on it -
+/// and BT.709 where no video says. See [`concat_media::SourceColour`].
+fn footage_colour(visible: &[&ExportClip]) -> SourceColour {
+    let mut read: std::collections::HashMap<&str, Option<SourceColour>> =
+        std::collections::HashMap::new();
+    let mut held: Vec<(SourceColour, f64)> = Vec::new();
+    for clip in visible.iter().filter(|clip| clip.kind == ClipKind::Video) {
+        let colour = *read
+            .entry(clip.path.as_str())
+            .or_insert_with(|| concat_media::source_colour(&clip.path));
+        let Some(colour) = colour.filter(SourceColour::writable) else {
+            continue;
+        };
+        match held
+            .iter_mut()
+            .find(|(other, _)| other.same_matrix(&colour))
+        {
+            Some((_, seconds)) => *seconds += clip.duration,
+            None => held.push((colour, clip.duration)),
+        }
+    }
+    held.into_iter()
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map_or(SourceColour::BT709, |(colour, _)| colour)
+}
+
 /// Composites every frame of the timeline into a soundless video file.
 fn render_picture(
     request: &ExportRequest,
@@ -1972,6 +2001,8 @@ fn render_picture(
     reporter: &mut Reporter<'_>,
     spent: &mut Spent,
 ) -> Result<(), Halt> {
+    // Nothing drawn for the file takes a preview's shortcuts.
+    let _exporting = concat_render::exporting();
     // Whether the window lent its device: a death under the export is then
     // answered on that device again before anything else (see `recovered`).
     let lent = compositor.is_some();
@@ -2079,7 +2110,20 @@ fn render_picture(
     // A clip whose speed changes, or runs backwards, cannot be followed by a
     // paced decoder: each of its frames is sought by its own source time,
     // through a pool that keeps the reader rolling where it can.
-    let sought = concat_media::ReaderPool::with_defaults();
+    let sought = concat_media::ReaderPool::with_defaults().exact();
+
+    // Read once: the files are opened to ask.
+    let colour = if hdr {
+        SourceColour::BT709
+    } else {
+        footage_colour(visible)
+    };
+    if colour != SourceColour::BT709 {
+        log::info!(
+            "export: written with the footage's colour, {:?}",
+            colour.matrix
+        );
+    }
 
     // Each pass renders the whole cut from its first frame. There is a
     // second only when the first one's hardware encoder stopped taking
@@ -2097,7 +2141,7 @@ fn render_picture(
             if hdr {
                 Encoder::create_hdr(path, size.0, size.1, rate, &settings, signal)
             } else {
-                Encoder::create(path, size.0, size.1, rate, &settings)
+                Encoder::create_like(path, size.0, size.1, rate, &settings, colour)
             }
         });
         // Whole, or in parts taken up where a stopped export left them;
@@ -2108,7 +2152,7 @@ fn render_picture(
             total_frames,
             rate,
             plan,
-            &format!("{options:?} hdr {hdr} {signal:?}"),
+            &format!("{options:?} hdr {hdr} {signal:?} {colour:?}"),
             parts::warm_up(rate, !cutouts.is_empty()),
             open,
         )
@@ -2166,7 +2210,8 @@ fn render_picture(
                 .scaled_to(decode_width, decode_height)
                 .at_rate(decode_rate)
                 .in_range(ranges.get(&layer.clip).copied())
-                .deep(deep);
+                .deep(deep)
+                .exactly();
 
             // A still is a one-frame stream. Without looping it would
             // contribute a single frame and then disappear.

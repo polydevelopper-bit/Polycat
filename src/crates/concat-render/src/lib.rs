@@ -21,12 +21,12 @@
 pub mod compositor;
 pub mod gpu;
 mod kernels;
-mod shaders;
 mod ladder;
 pub mod memory;
 pub mod metrics;
 pub mod plan;
 mod reference;
+mod shaders;
 mod transitions;
 pub mod upscale;
 
@@ -39,6 +39,8 @@ pub use plan::{
     Backdrop, Crop, FramePlan, Geometry, PlannedLayer, PlannedTreatment, Shading, Transition, Warp,
     detached_clip, plan_frame,
 };
-pub use reference::{CpuCompositor, force_quick_draw, quick_draw_enabled, unforce_quick_draw};
+pub use reference::{
+    CpuCompositor, Exporting, exporting, force_quick_draw, quick_draw_enabled, unforce_quick_draw,
+};
 /// The wgpu the compositor is built on, for callers that share its device.
 pub use wgpu;

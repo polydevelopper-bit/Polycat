@@ -19,7 +19,9 @@
 //! type of its own gave way to that, since a second type would have run
 //! through the frame pool, the plan and every cache for one reader.
 
+use std::collections::VecDeque;
 use std::fmt;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Bytes per pixel of an eight-bit frame, the format nearly everything uses.
@@ -82,6 +84,32 @@ pub struct Frame {
     signal: Signal,
 }
 
+/// Large buffers of dropped frames, to be filled again: Windows hands a
+/// fresh one over page by page, which cost 2.8 ms for every 1080p copy on
+/// the owner's machine. A few are kept, and never more than [`SPARE_BYTES`].
+static SPARE: Mutex<VecDeque<Vec<u8>>> = Mutex::new(VecDeque::new());
+const SPARE_COUNT: usize = 4;
+const SPARE_BYTES: usize = 48 << 20;
+/// Smaller buffers are cheap to ask for again.
+const SPARE_LEAST: usize = 1 << 20;
+
+impl Drop for Frame {
+    fn drop(&mut self) {
+        if self.pixels.capacity() < SPARE_LEAST || self.pixels.capacity() > SPARE_BYTES {
+            return;
+        }
+        let Ok(mut spare) = SPARE.lock() else {
+            return;
+        };
+        spare.push_back(std::mem::take(&mut self.pixels));
+        while spare.len() > SPARE_COUNT
+            || spare.iter().map(Vec::capacity).sum::<usize>() > SPARE_BYTES
+        {
+            spare.pop_front();
+        }
+    }
+}
+
 impl Clone for Frame {
     /// A copy is a picture of its own: it may be changed next, and a
     /// renderer holding the original must not take it for the copy.
@@ -89,7 +117,11 @@ impl Clone for Frame {
         Self {
             width: self.width,
             height: self.height,
-            pixels: self.pixels.clone(),
+            pixels: {
+                let mut pixels = Self::buffer(self.pixels.len());
+                pixels.extend_from_slice(&self.pixels);
+                pixels
+            },
             id: mint(),
             depth: self.depth,
             signal: self.signal,
@@ -126,9 +158,10 @@ impl Frame {
 
     /// An opaque black frame.
     pub fn black(width: u32, height: u32) -> Self {
-        let mut pixels = vec![0u8; Self::byte_len(width, height)];
-        for pixel in pixels.chunks_exact_mut(BYTES_PER_PIXEL) {
-            pixel[3] = 255;
+        let mut pixels = Self::buffer(Self::byte_len(width, height));
+        let row = [0u8, 0, 0, 255].repeat(width as usize);
+        for _ in 0..height {
+            pixels.extend_from_slice(&row);
         }
         Self {
             width,
@@ -227,8 +260,24 @@ impl Frame {
 
     /// Consumes the frame and yields its buffer, so it can be handed to an
     /// encoder without a copy.
-    pub fn into_pixels(self) -> Vec<u8> {
-        self.pixels
+    pub fn into_pixels(mut self) -> Vec<u8> {
+        std::mem::take(&mut self.pixels)
+    }
+
+    /// An empty buffer with room for `len` bytes of a frame's pixels: a
+    /// dropped frame's where one of about that size is spare.
+    pub fn buffer(len: usize) -> Vec<u8> {
+        if len >= SPARE_LEAST
+            && let Ok(mut spare) = SPARE.lock()
+            && let Some(at) = spare
+                .iter()
+                .position(|held| held.capacity() >= len && held.capacity() <= len + len / 4)
+            && let Some(mut held) = spare.remove(at)
+        {
+            held.clear();
+            return held;
+        }
+        Vec::with_capacity(len)
     }
 
     /// Byte offset of the pixel at `(x, y)`, or `None` if out of bounds.

@@ -991,6 +991,44 @@ fn cast(x: String, from: K, to: K, convert: bool) -> String {
     }
 }
 
+/// The two 5x5 blurs, `soften` and `halation`, are worked out once for the
+/// whole picture (see `blur.rs`): the call that does it, put ahead of the
+/// shader's own loop, which is left for the pixels it declines. The helpers
+/// it needs are translated by now, being declared before their callers.
+fn blur_shortcut(m: &Module<'_>, f: &naga::Function) -> Option<String> {
+    let name_of = |want: &str| {
+        m.module
+            .functions
+            .iter()
+            .find(|(_, g)| g.name.as_deref() == Some(want))
+            .and_then(|(h, _)| m.names.get(&h))
+            .cloned()
+    };
+    let (soften, arguments) = match f.name.as_deref()? {
+        "soften" => (true, 2),
+        "halation" => (false, 6),
+        _ => return None,
+    };
+    if f.arguments.len() != arguments {
+        return None;
+    }
+    let sample = name_of("sample_premultiplied")?;
+    let texel = name_of("texel")?;
+    Some(if soften {
+        format!(
+            "if let Some(sum) = super::blur::gather(ctx, {sample}, a0, std::array::from_fn(|i| {texel}(ctx)[i] * a1 * 0.5), None) {{\n    \
+             return std::array::from_fn(|i| sum[i] / sum[3].max(1e-6));\n}}\n"
+        )
+    } else {
+        let luma = name_of("luma")?;
+        let screen = name_of("screen")?;
+        format!(
+            "if let Some(sum) = super::blur::gather(ctx, {sample}, a0, std::array::from_fn(|i| {texel}(ctx)[i] * a3 * 0.5), Some(({luma}, a2))) {{\n    \
+             return {screen}(ctx, a1, std::array::from_fn(|i| (sum[i] / 25.0 * a4[i] * a5).max(0.0)));\n}}\n"
+        )
+    })
+}
+
 /// Translates one function and, first, everything it calls; returns the
 /// name it was written under.
 fn translate(
@@ -1033,8 +1071,9 @@ fn translate(
     } else {
         ""
     };
+    let shortcut = blur_shortcut(m, f).unwrap_or_default();
     let text = format!(
-        "({}){result} {{\n{declared}\n{locals}{body}{tail}}}\n",
+        "({}){result} {{\n{shortcut}{declared}\n{locals}{body}{tail}}}\n",
         params.join(", ")
     );
     let name = format!("f{:016x}", hash_of(&text));
