@@ -29,7 +29,7 @@ concat-log.workspace = true
 ash = "0.38"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", default-features = false, features = [
+windows = { version = "0.101", default-features = false, features = [
   "Win32_Foundation",
   "Win32_Graphics_Direct3D12",
   "Win32_Graphics_Dxgi",
@@ -40,7 +40,7 @@ objc2-metal = { version = "0.3.2", default-features = false, features = ["std", 
 
 [dev-dependencies]
 # Only the shader translator's test (src/shaders/generate.rs) uses it.
-naga = { version = "30", features = ["wgsl-in"] }
+naga = { version = "31", features = ["wgsl-in"] }
 # The pass test compiles a real package shader through the catalogue's
 # stitching, so what the test runs is what a package would run.
 concat-effects.workspace = true
